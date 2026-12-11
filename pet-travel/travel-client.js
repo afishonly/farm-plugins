@@ -1,0 +1,193 @@
+/**
+ * 川蜀纪行 · 宠物旅行协议客户端。
+ *
+ * 自包含：从插件自带的 proto/travel.proto 与 proto/cardbook.proto 加载类型，
+ * 经宿主的 sendMsgAsync 发包（服务名/方法名直接写进 GateMessage，不依赖
+ * 宿主的 proto 注册——宿主没有旅行协议也能用）。
+ *
+ * sendMsg 由调用方注入（worker 侧默认用宿主 network.sendMsgAsync），
+ * 便于单测用固定夹具替换。不要在这里直接登录真实账号。
+ */
+'use strict';
+
+const path = require('node:path');
+const fs = require('node:fs');
+
+const TRAVEL_SERVICE = 'gamepb.travelpb.TravelService';
+const CARDBOOK_SERVICE = 'gamepb.cardbookpb.CardBookService';
+
+// SendInvite / AcceptInvite / RefuseInvite 的 uid 不是 int64 字段，
+// 而是 bytes 里手工塞的 varint（抓包 94cc8ae003 解出 uid 1006806548）。
+function encodeVarintBytes(value) {
+    let n = BigInt(value);
+    const out = [];
+    do {
+        let b = Number(n & 0x7fn);
+        n >>= 7n;
+        if (n) b |= 0x80;
+        out.push(b);
+    } while (n);
+    return Buffer.from(out);
+}
+
+function decodeVarintBytes(buf) {
+    if (!buf || !buf.length) return '0';
+    let n = 0n;
+    let shift = 0n;
+    for (const b of buf) {
+        n |= BigInt(b & 0x7f) << shift;
+        if (!(b & 0x80)) break;
+        shift += 7n;
+    }
+    return n.toString();
+}
+
+// protobufjs 把 int64 解成 Long；这里统一转成 JS 数字（旅行里的 id/时间戳
+// 都远小于 2^53），bytes 保持 Buffer，方便上层按 0x65 标记判结算状态。
+function toPlain(value) {
+    if (value == null) return value;
+    if (Buffer.isBuffer(value)) return value;
+    if (value instanceof Uint8Array) return Buffer.from(value);
+    if (typeof value === 'object' && typeof value.toNumber === 'function') {
+        try { return value.toNumber(); } catch { return value.toString(); }
+    }
+    if (Array.isArray(value)) return value.map(toPlain);
+    if (typeof value === 'object') {
+        const out = {};
+        for (const key of Object.keys(value)) out[key] = toPlain(value[key]);
+        return out;
+    }
+    return value;
+}
+
+function loadProtobuf() {
+    try {
+        return require('protobufjs');
+    } catch (err) {
+        throw new Error(`宠物旅行插件需要 protobufjs（宿主 core 已依赖）：${err.message}`);
+    }
+}
+
+// 宿主 network.sendMsgAsync 的默认来源（插件装在 core/plugins/pet-travel/ 时）。
+function defaultSendMsg() {
+    try {
+        const network = require('../../src/utils/network');
+        if (network && typeof network.sendMsgAsync === 'function') return network.sendMsgAsync;
+    } catch { /* 未装进宿主时走注入的 sendMsg */ }
+    return null;
+}
+
+let cachedRoot = null;
+let cachedRootDir = '';
+
+function loadRoot(protoDir) {
+    if (cachedRoot && cachedRootDir === protoDir) return cachedRoot;
+    const protobuf = loadProtobuf();
+    const root = new protobuf.Root();
+    const travelProto = path.join(protoDir, 'travel.proto');
+    const cardbookProto = path.join(protoDir, 'cardbook.proto');
+    for (const file of [travelProto, cardbookProto]) {
+        if (!fs.existsSync(file)) throw new Error(`旅行协议文件缺失：${file}`);
+    }
+    // keepCase 必须开：协议字段是 snake_case（dog_id / letter_state），
+    // 不开时 protobufjs 会把字段名转成 camelCase，create() 塞 snake_case
+    // 会被静默丢掉、编出空包。宿主 proto.js 也是 keepCase: true。
+    root.loadSync([travelProto, cardbookProto], { keepCase: true });
+    root.resolveAll();
+    cachedRoot = root;
+    cachedRootDir = protoDir;
+    return root;
+}
+
+function createTravelClient(options = {}) {
+    const protoDir = options.protoDir || path.join(__dirname, 'proto');
+    const root = loadRoot(protoDir);
+    const sendMsg = options.sendMsg || defaultSendMsg();
+    const log = typeof options.log === 'function' ? options.log : () => {};
+
+    function lookup(typeName) {
+        const type = root.lookupType(typeName);
+        if (!type) throw new Error(`旅行协议类型缺失：${typeName}`);
+        return type;
+    }
+
+    async function call(service, method, requestType, replyType, payload) {
+        if (!sendMsg) throw new Error('旅行协议客户端未接通宿主连接（sendMsg 未注入且宿主 network 不可用）');
+        const reqType = lookup(requestType);
+        const request = payload == null ? Buffer.alloc(0) : Buffer.from(reqType.encode(reqType.create(payload)).finish());
+        const { body } = await sendMsg(service, method, request);
+        if (!body || body.length === 0) return {};
+        const reply = lookup(replyType).decode(body);
+        return toPlain(reply);
+    }
+
+    // 空请求的方法：直接发 0 字节。
+    async function callEmpty(service, method, replyType) {
+        if (!sendMsg) throw new Error('旅行协议客户端未接通宿主连接（sendMsg 未注入且宿主 network 不可用）');
+        const { body } = await sendMsg(service, method, Buffer.alloc(0));
+        if (!body || body.length === 0) return {};
+        return toPlain(lookup(replyType).decode(body));
+    }
+
+    return {
+        // ---- TravelService ----
+        getTravelInfo: () => callEmpty(TRAVEL_SERVICE, 'GetTravelInfo', 'gamepb.travelpb.GetTravelInfoReply'),
+        getTravelRedDot: () => callEmpty(TRAVEL_SERVICE, 'GetTravelRedDot', 'gamepb.travelpb.GetTravelRedDotReply'),
+        claimInitialItem: () => callEmpty(TRAVEL_SERVICE, 'ClaimInitialItem', 'gamepb.travelpb.ClaimInitialItemReply'),
+        getMap: () => callEmpty(TRAVEL_SERVICE, 'GetMap', 'gamepb.travelpb.GetMapReply'),
+        listSentInvites: () => callEmpty(TRAVEL_SERVICE, 'ListSentInvites', 'gamepb.travelpb.ListSentInvitesReply'),
+        listReceivedInvites: () => callEmpty(TRAVEL_SERVICE, 'ListReceivedInvites', 'gamepb.travelpb.ListReceivedInvitesReply'),
+        getDiaries: (field1 = 0) => call(TRAVEL_SERVICE, 'GetDiaries', 'gamepb.travelpb.GetDiariesRequest', 'gamepb.travelpb.GetDiariesReply', { field_1: field1 }),
+        claimLetter: () => call(TRAVEL_SERVICE, 'ClaimLetter', 'gamepb.travelpb.ClaimLetterRequest', 'gamepb.travelpb.ClaimLetterReply', { letter_state: 1 }),
+        claimSettle: () => callEmpty(TRAVEL_SERVICE, 'ClaimSettle', 'gamepb.travelpb.ClaimSettleReply'),
+        sendInvite: async (uid) => {
+            if (!sendMsg) throw new Error('旅行协议客户端未接通宿主连接（sendMsg 未注入且宿主 network 不可用）');
+            const reqType = lookup('gamepb.travelpb.SendInviteRequest');
+            const request = Buffer.from(reqType.encode(reqType.create({ uid: encodeVarintBytes(uid) })).finish());
+            const { body } = await sendMsg(TRAVEL_SERVICE, 'SendInvite', request);
+            if (!body || body.length === 0) return {};
+            return toPlain(lookup('gamepb.travelpb.SendInviteReply').decode(body));
+        },
+        // 接受 / 拒绝同游邀请：方法名与参数尚未经抓包证实（按 SendInvite 类比假定），
+        // 服务端会直接返回错误原文；若服务端无此方法，按实际抓包修正。
+        acceptInvite: async (uid) => {
+            if (!sendMsg) throw new Error('旅行协议客户端未接通宿主连接（sendMsg 未注入且宿主 network 不可用）');
+            const reqType = lookup('gamepb.travelpb.AcceptInviteRequest');
+            const request = Buffer.from(reqType.encode(reqType.create({ uid: encodeVarintBytes(uid) })).finish());
+            const { body } = await sendMsg(TRAVEL_SERVICE, 'AcceptInvite', request);
+            if (!body || body.length === 0) return {};
+            return toPlain(lookup('gamepb.travelpb.AcceptInviteReply').decode(body));
+        },
+        refuseInvite: async (uid) => {
+            if (!sendMsg) throw new Error('旅行协议客户端未接通宿主连接（sendMsg 未注入且宿主 network 不可用）');
+            const reqType = lookup('gamepb.travelpb.RefuseInviteRequest');
+            const request = Buffer.from(reqType.encode(reqType.create({ uid: encodeVarintBytes(uid) })).finish());
+            const { body } = await sendMsg(TRAVEL_SERVICE, 'RefuseInvite', request);
+            if (!body || body.length === 0) return {};
+            return toPlain(lookup('gamepb.travelpb.RefuseInviteReply').decode(body));
+        },
+        placeItem: (input) => {
+            const payload = {
+                food: input.foodId ? { id: Number(input.foodId), count: Number(input.foodCount || 1) } : undefined,
+                toy: input.toyId ? { id: Number(input.toyId), count: Number(input.toyCount || 1) } : undefined,
+                dog_id: Number(input.dogId),
+                companion_uid: Number(input.companionUid || 0),
+                companion_flag: Number(input.companionFlag || 0),
+                invite_code: String(input.inviteCode || ''),
+            };
+            return call(TRAVEL_SERVICE, 'PlaceItem', 'gamepb.travelpb.PlaceItemRequest', 'gamepb.travelpb.PlaceItemReply', payload);
+        },
+        buyGoods: (goodsId, num = 1) => call(TRAVEL_SERVICE, 'BuyGoods', 'gamepb.travelpb.BuyGoodsRequest', 'gamepb.travelpb.BuyGoodsReply', { goods_id: Number(goodsId), num: Number(num) }),
+        // ---- CardBookService ----
+        getCardBook: (bookId = 1) => call(CARDBOOK_SERVICE, 'GetCardBook', 'gamepb.cardbookpb.GetCardBookRequest', 'gamepb.cardbookpb.GetCardBookReply', { book_id: bookId, field_2: 0 }),
+        getDailyQuota: () => callEmpty(CARDBOOK_SERVICE, 'GetDailyQuota', 'gamepb.cardbookpb.GetDailyQuotaReply'),
+        getFriendCardCounts: (cardId) => call(CARDBOOK_SERVICE, 'GetFriendCardCounts', 'gamepb.cardbookpb.GetFriendCardCountsRequest', 'gamepb.cardbookpb.GetFriendCardCountsReply', { card_id: Number(cardId) }),
+        unlockCardByFragment: (cardId) => call(CARDBOOK_SERVICE, 'UnlockCardByFragment', 'gamepb.cardbookpb.UnlockCardByFragmentRequest', 'gamepb.cardbookpb.UnlockCardByFragmentReply', { card_id: Number(cardId) }),
+        // ---- 工具 ----
+        encodeVarintBytes,
+        decodeVarintBytes,
+        log,
+    };
+}
+
+module.exports = { createTravelClient, encodeVarintBytes, decodeVarintBytes, toPlain, TRAVEL_SERVICE, CARDBOOK_SERVICE };

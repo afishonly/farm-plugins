@@ -1,0 +1,35 @@
+/* 川蜀纪行 · 宠物旅行插件前端样式（随插件包分发，宿主按 plugin.json 的 frontend.css 加载）。 */
+.pt-panel { font-size: 14px; line-height: 1.6; color: var(--hatch-widget-text, #333); }
+.pt-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.pt-head h2 { margin: 0; font-size: 18px; }
+.pt-muted { color: var(--hatch-widget-muted, #888); font-size: 12px; }
+.pt-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.pt-tab { padding: 6px 12px; border: 1px solid var(--hatch-widget-border, #ddd); border-radius: 16px; background: var(--hatch-widget-surface, #fff); color: var(--hatch-widget-text, #333); cursor: pointer; }
+.pt-tab.active { background: var(--hatch-widget-accent, #e67e22); color: var(--hatch-widget-on-accent, #fff); border-color: var(--hatch-widget-accent, #e67e22); }
+.pt-section { margin-bottom: 16px; }
+.pt-section h3 { margin: 0 0 8px; font-size: 15px; }
+.pt-section h4 { margin: 12px 0 6px; font-size: 13px; }
+.pt-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.pt-stat { flex: 1 1 140px; padding: 8px 10px; border: 1px solid var(--hatch-widget-border, #e8e8e8); border-radius: 8px; background: var(--hatch-widget-surface-muted, #fafafa); }
+.pt-stat-label { display: block; font-size: 12px; color: var(--hatch-widget-muted, #888); }
+.pt-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.pt-btn { padding: 6px 14px; border: 1px solid var(--hatch-widget-border, #ddd); border-radius: 8px; background: var(--hatch-widget-surface, #fff); color: var(--hatch-widget-text, #333); cursor: pointer; }
+.pt-btn.primary { background: var(--hatch-widget-accent, #e67e22); color: var(--hatch-widget-on-accent, #fff); border-color: var(--hatch-widget-accent, #e67e22); }
+.pt-btn.small { padding: 3px 10px; font-size: 12px; }
+.pt-btn:disabled { opacity: .5; cursor: not-allowed; }
+.pt-field { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pt-field label { min-width: 72px; font-size: 13px; }
+.pt-field select { flex: 1; padding: 6px 8px; border: 1px solid var(--hatch-widget-border, #ddd); border-radius: 8px; background: var(--hatch-widget-surface, #fff); color: var(--hatch-widget-text, #333); }
+.pt-list { display: flex; flex-direction: column; gap: 8px; }
+.pt-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--hatch-widget-border, #e8e8e8); border-radius: 8px; }
+.pt-item-state { flex-shrink: 0; font-size: 12px; color: var(--hatch-widget-muted, #888); }
+.pt-note { padding: 8px 10px; margin-bottom: 8px; border-radius: 8px; background: var(--hatch-widget-surface-muted, #fafafa); font-size: 13px; }
+.pt-empty { padding: 16px; text-align: center; color: var(--hatch-widget-muted, #888); }
+.pt-error { padding: 12px; border: 1px solid #e74c3c; border-radius: 8px; background: #fdf0ef; color: #c0392b; }
+.pt-diary { padding: 10px; border: 1px solid var(--hatch-widget-border, #e8e8e8); border-radius: 8px; margin-bottom: 8px; }
+.pt-diary-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.pt-diary-body { margin: 6px 0; }
+.pt-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.pt-card { padding: 8px 10px; border: 1px solid var(--hatch-widget-border, #e8e8e8); border-radius: 8px; }
+.pt-card.owned { border-color: #27ae60; background: #f0faf4; }
+.pt-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }

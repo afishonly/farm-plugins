@@ -1,0 +1,66 @@
+// 川蜀纪行 · 宠物旅行插件 —— 宿主 worker.js 补丁（复制粘贴即可）。
+//
+// 背景：面板 worker 的 api_call 分发（core/src/core/worker.js 的 switch）
+// 目前只认硬编码的方法名。插件的 provider 经 callWorkerApi 调
+// petTravel* 方法时，若没有下面这处转发，会走到 default 报 'Unknown method'。
+// 这是目前唯一一处需要动宿主核心文件的地方（约 20 行），插件本身不改核心文件。
+// 以薯换福插件也是同样方式接入的（worker.js 里已有 getSweetPotatoAutomation
+// 与对应的 case 块，可照着放）。
+//
+// 安装步骤：
+//   1. 把 pet-travel/ 复制到面板仓库的 core/plugins/pet-travel/。
+//   2. 在 core/src/core/worker.js 里做下面三处添加（位置见注释）。
+//   3. 重启面板（或在插件管理页重载插件）。
+// 卸载时反向删掉这三处即可，插件目录直接删除。
+
+// ---- 第 1 处：放在 getSweetPotatoAutomation() 附近（worker.js 约 542 行） ----
+function getPetTravelAutomation() {
+    const record = workerPluginHost.ensureLoaded('pet-travel', buildWorkerPluginCtx());
+    if (!record || record.status !== 'loaded') return null;
+    return record.automations.get('pet-travel') || null;
+}
+
+function startPetTravelSweepTimer() {
+    const automation = getPetTravelAutomation();
+    if (automation) automation.startSweepTimer();
+}
+
+function stopPetTravelSweepTimer() {
+    const automation = getPetTravelAutomation();
+    if (automation) automation.stopSweepTimer();
+}
+
+// ---- 第 2 处：放在 api_call 的 switch 里，与 getSweetPotatoShopPrices 等 case 并列 ----
+// （worker.js 约 2203 行，'getSweetPotatoShopPrices' 那组 case 的后面）
+case 'petTravelGetState':
+case 'petTravelGetMap':
+case 'petTravelGetDiaries':
+case 'petTravelGetPass':
+case 'petTravelClaimPass':
+case 'petTravelUnlockPassAdvanced':
+case 'petTravelPlace':
+case 'petTravelSendInvite':
+case 'petTravelAcceptInvite':
+case 'petTravelRefuseInvite':
+case 'petTravelClaimInitial':
+case 'petTravelClaimLetter':
+case 'petTravelClaimSettle':
+case 'petTravelBuyFood':
+case 'petTravelWithdrawDog':
+case 'petTravelDeployDog':
+case 'petTravelUnlockCard':
+case 'petTravelGetCardHolders':
+case 'petTravelGetCardQuota':
+case 'petTravelRunTick': {
+    // 宠物旅行面板/自动化 API 全部由插件 automation 提供。
+    const automation = getPetTravelAutomation();
+    if (!automation || typeof automation.api[method] !== 'function') {
+        throw new Error('宠物旅行插件未加载');
+    }
+    result = await automation.api[method](...args);
+    break;
+}
+
+// ---- 第 3 处：worker 就绪时启动旅行扫尾定时器，与 startSweetPotatoSweepTimer() 同处 ----
+// （worker.js 约 1737 行，startSweetPotatoSweepTimer(); 的下一行）
+startPetTravelSweepTimer();
