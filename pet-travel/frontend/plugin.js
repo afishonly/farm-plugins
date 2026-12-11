@@ -362,7 +362,7 @@ function mount(el) {
       html += '<div class="pt-muted">2026-12-11 17:00 至 2027-01-09 23:59</div>';
     }
     html += '</div>';
-    html += `<button class="pt-btn" data-action="refresh" ${loading || actionBusy ? 'disabled' : ''}>${loading ? '刷新中…' : '刷新'}</button></div>`;
+    html += `<div class="pt-head-actions"><button class="pt-btn" data-action="reload-plugin" ${loading || actionBusy ? 'disabled' : ''}>重启插件</button><button class="pt-btn" data-action="refresh" ${loading || actionBusy ? 'disabled' : ''}>${loading ? '刷新中…' : '刷新'}</button></div></div>`;
 
     if (!acc) {
       html += '<div class="pt-empty">未选择账号：请先在面板左上角选择一个已登录的账号。</div>';
@@ -434,6 +434,7 @@ function mount(el) {
       btn.addEventListener('click', () => {
         const action = btn.getAttribute('data-action');
         if (action === 'refresh') { void refresh(true); return; }
+        if (action === 'reload-plugin') { void doAction('重启插件', () => callApi('/api/plugins/reload', { method: 'POST', body: JSON.stringify({ slug: 'pet-travel' }) })); return; }
         if (action === 'tick') { void doAction('手动跑一轮自动化', () => callApi('/api/activity/pet-travel/tick', { method: 'POST', body: '{}' })); return; }
         if (action === 'claim-settle') { void doAction('领取游历结算', () => callApi('/api/activity/pet-travel/settle/claim', { method: 'POST', body: '{}' })); return; }
         if (action === 'claim-letter') { void doAction('领取宠物来信', () => callApi('/api/activity/pet-travel/letter/claim', { method: 'POST', body: '{}' })); return; }

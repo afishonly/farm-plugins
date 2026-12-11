@@ -1,6 +1,7 @@
 /* 川蜀纪行 · 宠物旅行插件前端样式（随插件包分发，宿主按 plugin.json 的 frontend.css 加载）。 */
 .pt-panel { font-size: 14px; line-height: 1.6; color: var(--hatch-widget-text, #333); }
 .pt-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.pt-head-actions { display: flex; gap: 8px; flex-shrink: 0; }
 .pt-head h2 { margin: 0; font-size: 18px; }
 .pt-muted { color: var(--hatch-widget-muted, #888); font-size: 12px; }
 .pt-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
