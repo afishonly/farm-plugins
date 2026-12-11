@@ -12,13 +12,12 @@ QQ 农场面板的活动插件合集。每个插件对应一个游戏活动，�
 ## 安装到面板
 
 把插件目录（例如 `pet-travel/`）复制到面板仓库的 `core/plugins/` 下
-（`core/plugins/pet-travel/`），重启面板（或在插件管理页重载插件），
-在活动页看到「川蜀纪行·宠物旅行」即装好。
+（`core/plugins/pet-travel/`），然后刷新一下面板的活动页或插件页，
+插件就出现了，**不用重启面板**。
 
-> 面板已支持插件直通（worker 的 `api_call` 未命中硬编码 case 时自动
-> 查插件 automation；主 provider 用 Proxy 直通插件的 provider 方法），
-> 所以新插件不用再改宿主文件。`pet-travel/host-patch/` 里的
-> `worker.js.snippet` / `data-provider.js.snippet` 只留给旧版面板参考。
+> 面板已支持插件热加载：刷插件列表时自动给新插件登记路由，worker
+> 调不到的方法自动去插件里找，扫尾定时器也在启动/重载/配置同步时
+> 通用启动。`pet-travel/host-patch/` 里的两个 snippet 只留给旧版面板参考。
 
 ## 自动化开关
 
