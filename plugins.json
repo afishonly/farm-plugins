@@ -1,0 +1,14 @@
+{
+  "plugins": [
+    {
+      "id": "pet-travel",
+      "name": "川蜀纪行·宠物旅行",
+      "version": "1.0.2",
+      "package": "packages/pet-travel-1.0.2.tar.gz",
+      "sha256": "69423372c39363e395c7b5d3443691657cb5ca6195dae92a3572b3be8a362662",
+      "size": 39089,
+      "notes": "2026-12-11 17:00 至 2027-01-09 23:59",
+      "publishedAt": 1797008523
+    }
+  ]
+}
