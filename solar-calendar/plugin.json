@@ -1,0 +1,1 @@
+{"domain":"farm","enabled":true,"frontend":{"css":"frontend/plugin.css","entry":"frontend/plugin.js"},"groupId":2026101501,"id":"solar-calendar","name":"节令日历","version":"1.0.3","windowText":"按各节令开放时间领取"}

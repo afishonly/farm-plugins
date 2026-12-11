@@ -5,10 +5,20 @@
       "name": "川蜀纪行·宠物旅行",
       "version": "1.0.2",
       "package": "packages/pet-travel-1.0.2.tar.gz",
-      "sha256": "69423372c39363e395c7b5d3443691657cb5ca6195dae92a3572b3be8a362662",
-      "size": 39089,
+      "sha256": "00a46b78cb7365c77a12753e2f3e9e2092243d10e5f61c643bd2531ac004f41b",
+      "size": 39093,
       "notes": "2026-12-11 17:00 至 2027-01-09 23:59",
-      "publishedAt": 1797008523
+      "publishedAt": 1797009306730
+    },
+    {
+      "id": "solar-calendar",
+      "name": "节令日历",
+      "version": "1.0.3",
+      "package": "packages/solar-calendar-1.0.3.tar.gz",
+      "sha256": "24df3289e32bca8884b8b276a2ffdda39d216367e90a9c8d41cb11014ca6834b",
+      "size": 1148281,
+      "notes": "按各节令开放时间领取",
+      "publishedAt": 1797009306872
     }
   ]
 }

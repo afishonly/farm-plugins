@@ -18,7 +18,7 @@ const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const PACKAGES_DIR = path.join(ROOT, 'packages');
-const PLUGINS = ['pet-travel'];
+const PLUGINS = ['pet-travel', 'solar-calendar'];
 const RUNTIME_FILES = [
     'plugin.json',
     'index.js',
@@ -66,7 +66,7 @@ function main() {
             sha256: sha256Hex(pkgPath),
             size: stat.size,
             notes: manifest.windowText || '',
-            publishedAt: Math.floor(Date.now() / 1000),
+            publishedAt: Date.now(),
         });
         console.log(`built ${pkgName} (${stat.size} bytes, sha256 ${entries[entries.length - 1].sha256.slice(0, 12)}…)`);
     }
