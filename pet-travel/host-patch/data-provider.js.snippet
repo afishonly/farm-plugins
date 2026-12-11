@@ -1,0 +1,53 @@
+// 川蜀纪行 · 宠物旅行插件 —— 宿主 data-provider.js 补丁（复制粘贴即可）。
+//
+// 背景：插件 routes 调 provider.getPetTravelState(...)，但面板主 provider
+// 只显式委托了 solar-calendar / sweet-potato 的方法（见
+// core/src/runtime/data-provider.js 里的 solarCalendarMethod /
+// sweetPotatoMethod，以及主 provider 对象上挂的那组方法）。不加下面
+// 两处，主 provider 上没有 getPetTravelState，活动页会报
+// 'provider.getPetTravelState is not a function'。
+//
+// 安装步骤：
+//   1. 把 pet-travel/ 复制到面板仓库的 core/plugins/pet-travel/。
+//   2. 按 host-patch/worker.js.snippet 给 core/src/core/worker.js 加转发。
+//   3. 按本文件给 core/src/runtime/data-provider.js 加下面两处委托。
+//   4. 重启面板（或在插件管理页重载插件）。
+// 卸载时反向删掉这三处（worker.js + 本文件两处）即可，插件目录直接删除。
+
+// ---- 第 1 处：放在 solarCalendarMethod() 后面（data-provider.js 约 401 行） ----
+// ========== 川蜀纪行·宠物旅行（活动插件 pet-travel，主进程侧委托） ==========
+// 实现在插件 provider 内，本 provider 只按插件当前加载状态委托，
+// 保证插件热重载后路由自动指向新实现；未加载/被禁用时抛错。
+function petTravelMethod(name) {
+    return (...args) => {
+        const record = ensureMainPlugin('pet-travel');
+        const api = record && record.status === 'loaded'
+            ? record.providers.get('pet-travel')
+            : null;
+        if (!api || typeof api[name] !== 'function') throw new Error('宠物旅行插件未加载');
+        return api[name](...args);
+    };
+}
+
+// ---- 第 2 处：主 provider 对象里，sweet-potato 方法后面挂 pet-travel 的 20 个方法 ----
+// （data-provider.js 约 697 行，testSweetPotatoShareSale 那行后面）
+getPetTravelState: petTravelMethod('getPetTravelState'),
+getPetTravelMap: petTravelMethod('getPetTravelMap'),
+getPetTravelDiaries: petTravelMethod('getPetTravelDiaries'),
+getPetTravelPass: petTravelMethod('getPetTravelPass'),
+placePetTravelItem: petTravelMethod('placePetTravelItem'),
+sendPetTravelInvite: petTravelMethod('sendPetTravelInvite'),
+acceptPetTravelInvite: petTravelMethod('acceptPetTravelInvite'),
+refusePetTravelInvite: petTravelMethod('refusePetTravelInvite'),
+claimPetTravelInitialItem: petTravelMethod('claimPetTravelInitialItem'),
+claimPetTravelLetter: petTravelMethod('claimPetTravelLetter'),
+claimPetTravelSettle: petTravelMethod('claimPetTravelSettle'),
+claimPetTravelPass: petTravelMethod('claimPetTravelPass'),
+unlockPetTravelPassAdvanced: petTravelMethod('unlockPetTravelPassAdvanced'),
+buyPetTravelFood: petTravelMethod('buyPetTravelFood'),
+withdrawPetTravelDog: petTravelMethod('withdrawPetTravelDog'),
+deployPetTravelDog: petTravelMethod('deployPetTravelDog'),
+unlockPetTravelCard: petTravelMethod('unlockPetTravelCard'),
+getPetTravelCardHolders: petTravelMethod('getPetTravelCardHolders'),
+getPetTravelCardQuota: petTravelMethod('getPetTravelCardQuota'),
+runPetTravelTick: petTravelMethod('runPetTravelTick'),

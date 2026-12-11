@@ -17,10 +17,15 @@ QQ 农场面板的活动插件合集。每个插件对应一个游戏活动，�
    的 `api_call` 分发目前只认硬编码的方法名）。按 `pet-travel/host-patch/worker.js.snippet`
    里给出的 case 块加到 `worker.js` 的 switch 里（约 15 行，复制粘贴即可）。
    不加这一步时，插件能被宿主扫描加载，但面板调用旅行接口会报 `Unknown method`。
-3. 重启面板（或在插件管理页重载插件），在活动页看到「川蜀纪行·宠物旅行」即装好。
+3. 主 provider 还要显式委托插件的方法（面板 `core/src/runtime/data-provider.js`
+   只显式挂了 solar-calendar / sweet-potato 的方法）。按
+   `pet-travel/host-patch/data-provider.js.snippet` 加两处：`petTravelMethod`
+   委托函数 + 主 provider 对象上挂 20 个 `getPetTravel*` / `place*` / `claim*`
+   方法。不加这一步时，活动页会报 `provider.getPetTravelState is not a function`。
+4. 重启面板（或在插件管理页重载插件），在活动页看到「川蜀纪行·宠物旅行」即装好。
 
 > 插件自包含：协议（proto）、活动数据、服务、自动化、前端都在插件目录里，
-> 不改面板核心文件（除上面 worker.js 的一处转发 case）。
+> 只改面板两处宿主接线：`worker.js` 的转发 case 和 `data-provider.js` 的委托。
 
 ## 自动化开关
 
