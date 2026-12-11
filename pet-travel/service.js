@@ -188,9 +188,20 @@ function createTravelService(deps = {}) {
         };
     }
 
+    // 旅行未激活时 GetTravelInfo 报 code=1000026「功能未开启」。领一次初始道具
+    // （ClaimInitialItem，幂等）即可激活，激活后重读一次。只在 1000026 时自动领，
+    // 其它错误原样抛出，避免把无关失败误当成未激活。
     async function readInfo() {
-        const reply = await client.getTravelInfo();
-        return reply.data || reply || {};
+        try {
+            const reply = await client.getTravelInfo();
+            return reply.data || reply || {};
+        } catch (err) {
+            const msg = String((err && err.message) || err || '');
+            if (!/code=1000026/.test(msg)) throw err;
+            await client.claimInitialItem();
+            const reply = await client.getTravelInfo();
+            return reply.data || reply || {};
+        }
     }
 
     async function readBagItems() {

@@ -230,6 +230,37 @@ describe('服务层状态归一化', () => {
         const state = await svc.getTravelActivity();
         assert.equal(state.trip.traveling, false);
     });
+
+    it('GetTravelInfo 报 1000026 时自动领初始道具再重读', async () => {
+        let infoCalls = 0;
+        let claimCalls = 0;
+        const svc = fixtureService({
+            client: {
+                getTravelInfo: async () => {
+                    infoCalls += 1;
+                    if (infoCalls === 1) throw new Error('gamepb.travelpb.TravelService.GetTravelInfo 错误: code=1000026 功能未开启');
+                    return { data: fixtureTravelData() };
+                },
+                claimInitialItem: async () => { claimCalls += 1; return { data: fixtureTravelData() }; },
+            },
+        });
+        const state = await svc.getTravelActivity();
+        assert.equal(claimCalls, 1);
+        assert.equal(infoCalls, 2);
+        assert.equal(state.activityId, 2026122501);
+    });
+
+    it('非 1000026 错误不自动领初始道具，原样抛出', async () => {
+        let claimCalls = 0;
+        const svc = fixtureService({
+            client: {
+                getTravelInfo: async () => { throw new Error('gamepb.travelpb.TravelService.GetTravelInfo 错误: code=1000001 未知错误'); },
+                claimInitialItem: async () => { claimCalls += 1; return {}; },
+            },
+        });
+        await assert.rejects(() => svc.getTravelActivity(), /code=1000001/);
+        assert.equal(claimCalls, 0);
+    });
 });
 
 describe('自动化决策', () => {
