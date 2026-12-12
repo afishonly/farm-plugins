@@ -342,7 +342,31 @@ async function runTravelAutomation(automation, deps) {
     //    本次旅行还在路上时 settle 是空的，绝不会误发 ClaimSettle。
     if (automation.travel_auto_claim_settle === true) {
         if ((state && state.settlePending) === true || (state && state.trip && state.trip.settlePending) === true) {
-            const result = await run('领取游历结算', 'claim-settle', () => claimTravelSettle());
+            let result = null;
+            try {
+                result = await claimTravelSettle();
+            } catch (error) {
+                const message = String((error && error.message) || error);
+                if (/没有可领取|无可领取|没有.*结算/.test(message)) {
+                    // 状态里 settlePending 是旧标记，服务端明确说没结算：
+                    // 清掉本地标记并刷新，刷新后仍标待领也以服务端领取结果为准，不卡死出发。
+                    tlog('服务端确认没有可领取的结算，清除旧的待结算标记', 'skip', { action: 'claim-settle-none' });
+                    if (state) {
+                        state.settlePending = false;
+                        if (state.trip) state.trip.settlePending = false;
+                    }
+                    try {
+                        await refresh();
+                        if (state) {
+                            state.settlePending = false;
+                            if (state.trip) state.trip.settlePending = false;
+                        }
+                    } catch { /* 刷新失败也继续本轮，标记已清 */ }
+                } else {
+                    summary.errors++;
+                    tlog(`领取游历结算失败: ${message}`, 'error', { action: 'claim-settle' });
+                }
+            }
             if (result) {
                 summary.settle++;
                 tlog('已领取游历结算（基础 / 随机 / 事件 / 剩余道具奖励）', 'success', { action: 'claim-settle' });
@@ -944,7 +968,9 @@ function createTravelAutomation(ctx) {
     };
 
     const log = (tag, msg, meta) => {
-        if (ctx && typeof ctx.log === 'function') ctx.log(tag, msg, meta);
+        const accountId = ctx && typeof ctx.accountId === 'function' ? String(ctx.accountId() || '') : '';
+        const enriched = accountId ? { ...(meta || {}), accountId } : meta;
+        if (ctx && typeof ctx.log === 'function') ctx.log(tag, msg, enriched);
         else if (typeof console !== 'undefined' && console.log) console.log(`[${tag}] ${msg}`);
     };
 
