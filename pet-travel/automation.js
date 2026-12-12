@@ -559,6 +559,13 @@ async function acquireFood(automation, deps, state, ctx, pickFood) {
     return { food: fresh, state: freshState };
 }
 
+/** 出发后看护位空着就补一只：小号没有护主犬，比熊出发后看护位可能一直空着。 */
+async function ensureGuardAfterDepart(deps, state, ctx, tripDogId) {
+    if (!state) return;
+    if (String(state.guardDogId || '')) return;
+    await deployReplacementGuard(deps, state, ctx, tripDogId);
+}
+
 /** 收回守护狗出发后补看护位：按加点降序挑另一条空闲狗。 */
 async function deployReplacementGuard(deps, state, ctx, tripDogId) {
     const { summary, tlog, skip, run } = ctx;
@@ -702,7 +709,7 @@ async function runInviter(automation, deps, initialState, ctx) {
     }
     if (state) {
         recordCarSpecies(state.inviteCode, departDogName);
-        if (didWithdraw) await deployReplacementGuard(deps, state, ctx, departDog.id);
+        await ensureGuardAfterDepart(deps, state, ctx, departDog.id);
     }
     await inviteTargets(state);
     return true;
@@ -755,6 +762,13 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
     summary.companion++;
     summary.trip++;
     recordCarSpecies(invite.inviteCode, dog.name);
+    try {
+        const freshState = await ctx.refresh();
+        await ensureGuardAfterDepart(deps, freshState, ctx, dog.id);
+    } catch (error) {
+        summary.errors++;
+        tlog(`蹭车后刷新状态失败: ${(error && error.message) || error}，本轮不补看护位`, 'error', { action: 'refresh' });
+    }
     tlog(`已蹭车：「${dog.name || dog.id}」跟 ${invite.nickname || invite.uid} 同游（整段约 ${Math.round(number(invite.durationSec) / 60)} 分钟）`, 'success', {
         action: 'companion-place', dogId: dog.id, uid: String(invite.uid),
     });

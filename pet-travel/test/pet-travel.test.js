@@ -501,6 +501,16 @@ describe('同游联动', () => {
         assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'buy'));
     });
 
+    it('邀请方小号没护主犬：比熊出发后看护位空着，补一只空闲狗看护', async () => {
+        const state = baseState({ guardDogId: '' });
+        state.dogs = state.dogs.filter((d) => d.name !== '护主犬');
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 1);
+        assert.equal(summary.guard, 1);
+        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'deploy' && c[1] === '90011'));
+    });
+
     it('邀请方：比熊休息中不出发不邀请', async () => {
         const state = baseState();
         state.dogs = state.dogs.map((d) => (d.name === '比熊犬'
