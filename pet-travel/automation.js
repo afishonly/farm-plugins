@@ -622,7 +622,7 @@ async function runInviter(automation, deps, initialState, ctx) {
         return false;
     }
     if (departDogName === GUARD_DOG_NAME && hour >= GUARD_LOCK_HOUR) {
-        skip('guard-locked', '20 点后护主犬不出发，留在看护位刷礼盒');
+        skip('guard-locked', '20 点后护主犬不出发，等待轮换');
         return false;
     }
     try { state = await refresh(); } catch (error) {
@@ -711,15 +711,15 @@ async function runInviter(automation, deps, initialState, ctx) {
 /** 蹭车方接车：只接白名单小号的待处理邀请，带同游字段出发即完成接受。 */
 async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, hour) {
     const { summary, tlog, skip, run } = ctx;
-    // 白名单为空 = 谁的车都接；但只接比熊/护主犬的快车（按行程时长推断狗种）。
+    // 白名单为空 = 谁的车都接。邀请不带狗种、每只狗只加 5% 时长区分不了，
+    // 不做时长过滤；自家小号只派比熊邀请，陌生人车接了也不亏。
     const received = ((state && state.invites && state.invites.received) || [])
         .filter((row) => number(row.state) === 1 && row.inviteCode
-            && (!whitelist.length || whitelist.includes(String(row.uid)))
-            && isFastCarInvite(row));
+            && (!whitelist.length || whitelist.includes(String(row.uid))));
     if (!received.length) {
         skip('no-invite', whitelist.length
             ? '当前没有白名单小号的同游邀请'
-            : '当前没有比熊/护主犬的同游邀请');
+            : '当前没有同游邀请');
         return false;
     }
     const invite = received[0];
@@ -818,14 +818,7 @@ async function runBoth(automation, deps, initialState, ctx) {
         }
     }
 
-    if (hour >= GUARD_LOCK_HOUR && !isTraveling(state)) {
-        try { state = await refresh(); } catch (error) {
-            summary.errors++;
-            tlog(`护主犬回位前刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
-            return;
-        }
-        if (state) await ensureGuardDogHome(deps, state, ctx);
-    }
+    // 护主犬 20 点后不出发也不回看护位，就等下一轮轮换。
 }
 
 /**

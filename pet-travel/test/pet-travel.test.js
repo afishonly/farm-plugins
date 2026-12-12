@@ -611,7 +611,7 @@ describe('同游联动', () => {
         assert.equal(nightSummary.invited, 0);
     });
 
-    it('无白名单：只接比熊/护主快车，慢车不接；接车优先柯基', async () => {
+    it('无白名单：谁的车都接（时长区分不了狗种）；接车优先柯基', async () => {
         assert.equal(isFastCarInvite({ durationSec: 11952 }), true);
         assert.equal(isFastCarInvite({ durationSec: 14000 }), false);
         const auto = {
@@ -625,7 +625,7 @@ describe('同游联动', () => {
         const slow = mockCompanionDeps(baseState({
             invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '慢车', durationSec: 14000, inviteCode: 'slow-1' }] },
         }), NOW_15);
-        assert.equal((await runTravelAutomation(auto, slow.deps)).companion, 0);
+        assert.equal((await runTravelAutomation(auto, slow.deps)).companion, 1);
 
         const fast = mockCompanionDeps(baseState({
             invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '快车', durationSec: 11952, inviteCode: 'fast-1' }] },
