@@ -239,6 +239,8 @@ int64 field_26 = 26;
 
 message TravelInvite {
 TravelFriend friend = 1;
+// 待响应标记：邀请已发出、对方还没处理时为 1，state 不变（上游 2026-12-12 抓包实测）。
+int64 pending = 2;
 // 仅 state=3（好友在旅行中）时下发：好友本次出发时刻 / 预计归家时刻。
 int64 begin_time = 3;
 int64 end_time = 4;

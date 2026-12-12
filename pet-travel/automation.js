@@ -602,8 +602,13 @@ async function runInviter(automation, deps, initialState, ctx) {
             return;
         }
         const aboard = new Set(((currentState && currentState.companions) || []).map((row) => String(row.uid)));
+        const sentRows = new Map(((currentState && currentState.invites && currentState.invites.sent) || [])
+            .map((row) => [String(row.uid), row]));
         for (const targetUid of targets) {
             if (aboard.has(targetUid)) continue;
+            const sentRow = sentRows.get(targetUid);
+            // pending=邀请已送达待响应、state=6 已同行，都不用重复发。
+            if (sentRow && (sentRow.pending === true || number(sentRow.state) === 6)) continue;
             const sent = await run('邀请同游', 'send-invite', () => deps.sendTravelInvite(targetUid));
             if (!sent) continue;
             summary.invited++;

@@ -229,6 +229,38 @@ describe('服务层状态归一化', () => {
         assert.equal(state.settlePending, false);
     });
 
+    it('结算领过后回包丢已领标记，同一结算单不再判待领', async () => {
+        let data = fixtureTravelData();
+        const svc = fixtureService({
+            client: {
+                getTravelInfo: async () => ({ data }),
+                claimSettle: async () => ({ data }),
+            },
+        });
+        assert.equal((await svc.getTravelActivity()).settlePending, true);
+        await svc.claimTravelSettle();
+        // 回包丢标记：cities 还在、field_1 没了，靠结算单记忆判已领。
+        assert.equal((await svc.getTravelActivity()).settlePending, false);
+        // 新一趟结算单（到达时刻不同）仍判待领。
+        data = fixtureTravelData();
+        data.settle = { cities: [{ city_id: 4010101, end_time: 1796972728 + 14400 }] };
+        assert.equal((await svc.getTravelActivity()).settlePending, true);
+    });
+
+    it('邀请列表 pending 标记透传到 invites.sent', async () => {
+        const svc = fixtureService({
+            client: {
+                listSentInvites: async () => ({
+                    invites: [{ friend: { uid: 111, nickname: '小号' }, pending: 1, state: 1 }],
+                    total: 1,
+                }),
+            },
+        });
+        const state = await svc.getTravelActivity();
+        assert.equal(state.invites.sent[0].pending, true);
+        assert.equal(state.invites.sent[0].state, 1);
+    });
+
     it('没有狗在旅行时 trip.traveling 为 false', async () => {
         const data = fixtureTravelData();
         data.trip.dog_states = [{ dog_id: 90003, state: 0 }, { dog_id: 90031, state: 0 }];
@@ -509,6 +541,19 @@ describe('同游联动', () => {
         assert.equal(summary.trip, 1);
         assert.equal(summary.guard, 1);
         assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'deploy' && c[1] === '90011'));
+    });
+
+    it('邀请方：目标 pending 待响应时不重复发邀请', async () => {
+        const state = baseState({
+            trip: { remainingSec: 10000, traveling: true },
+            inviteDeadline: NOW_15 + 600,
+            invites: { sent: [{ uid: '1006806548', state: 1, pending: true }], received: [] },
+        });
+        state.dogs = state.dogs.map((d) => (d.name === '比熊犬' ? { ...d, state: 2, busy: true } : d));
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.invited, 0);
+        assert.equal(calls.length, 0);
     });
 
     it('邀请方：比熊休息中不出发不邀请', async () => {

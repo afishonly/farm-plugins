@@ -54,6 +54,13 @@ function settleIsPending(data) {
     return true;
 }
 
+// 结算单特征键：城市 + 到达时刻。领过后记下，后续回包丢已领标记也不会重复判待领。
+function settleKey(data) {
+    const cities = (data && data.settle && data.settle.cities) || [];
+    if (!cities.length) return '';
+    return cities.map((c) => `${c.city_id || 0}:${c.end_time || 0}`).join(',');
+}
+
 function createTravelService(deps = {}) {
     const catalog = deps.catalog || loadCatalog();
     const client = deps.client;
@@ -64,6 +71,18 @@ function createTravelService(deps = {}) {
         : () => Math.floor(Date.now() / 1000);
     // 背包读数（卡册并集 / 食物库存 / 碎片数）：worker 侧由 ctx.game.getBagItems 提供；
     // 未注入时返回空，界面只显示服务端直出的数据，不伪造。
+    const claimedSettleKeys = new Set();
+    let lastSettleKey = '';
+    function settlePendingNow(data) {
+        const key = settleKey(data);
+        if (key) lastSettleKey = key;
+        if (!settleIsPending(data)) {
+            if (key) claimedSettleKeys.add(key);
+            return false;
+        }
+        if (key && claimedSettleKeys.has(key)) return false;
+        return true;
+    }
     const getBagItems = typeof deps.getBagItems === 'function' ? deps.getBagItems : async () => [];
     // 守护中的狗 id：worker 侧由宿主 pets 服务的 GetDogInfo 归一化提供。
     const getGuardDogId = typeof deps.getGuardDogId === 'function' ? deps.getGuardDogId : async () => '';
@@ -239,6 +258,7 @@ function createTravelService(deps = {}) {
                     avatar: String(friend.avatar || ''),
                     level: num(friend.level),
                     state: num(row.state),
+                    pending: num(row.pending) === 1,
                     beginTime: num(row.begin_time),
                     endTime: num(row.end_time),
                 };
@@ -304,7 +324,7 @@ function createTravelService(deps = {}) {
             endTime: ACTIVITY_END,
             active: now >= ACTIVITY_BEGIN && now <= ACTIVITY_END,
             trip,
-            settlePending: settleIsPending(data),
+            settlePending: settlePendingNow(data),
             level,
             exp,
             nextLevelExp,
@@ -511,6 +531,8 @@ function createTravelService(deps = {}) {
 
     async function claimTravelSettle() {
         const reply = await client.claimSettle();
+        const key = settleKey(reply.data || reply) || lastSettleKey;
+        if (key) claimedSettleKeys.add(key);
         return { ok: true, data: reply.data || reply || null };
     }
 
