@@ -20,7 +20,7 @@
 .pt-btn:disabled { opacity: .5; cursor: not-allowed; }
 .pt-field { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .pt-field label { min-width: 72px; font-size: 13px; }
-.pt-field select { flex: 1; padding: 6px 8px; border: 1px solid var(--hatch-widget-border, #ddd); border-radius: 8px; background: var(--hatch-widget-surface, #fff); color: var(--hatch-widget-text, #333); }
+.pt-field select, .pt-field input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--hatch-widget-border, #ddd); border-radius: 8px; background: var(--hatch-widget-surface, #fff); color: var(--hatch-widget-text, #333); }
 .pt-list { display: flex; flex-direction: column; gap: 8px; }
 .pt-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--hatch-widget-border, #e8e8e8); border-radius: 8px; }
 .pt-item-state { flex-shrink: 0; font-size: 12px; color: var(--hatch-widget-muted, #888); }

@@ -67,6 +67,10 @@ function mount(el) {
   let selectedFoodId = '';
   let selectedToyId = '';
   let actionBusy = '';
+  // 同游联动配置（宿主 automation 配置，活动页读写；轮询重渲染时靠闭包值保留输入）。
+  let companionConfig = { role: 'none', targetUid: '', whitelist: '' };
+  let companionLoaded = false;
+  let companionEditing = false;
 
   const accountId = () => String(readStorage('current_account_id') || '');
   const token = () => String(readStorage('admin_token') || '');
@@ -110,6 +114,18 @@ function mount(el) {
       if (disposed) return;
       state = s;
       pass = p;
+      if (!companionLoaded) {
+        companionLoaded = true;
+        try {
+          const settings = await callApi('/api/settings');
+          const auto = (settings && settings.automation) || {};
+          companionConfig = {
+            role: ['inviter', 'rider'].includes(auto.travel_companion_role) ? auto.travel_companion_role : 'none',
+            targetUid: String(auto.travel_companion_target_uid || ''),
+            whitelist: String(auto.travel_companion_whitelist || ''),
+          };
+        } catch { /* 配置读不到时保持默认，保存时以输入为准 */ }
+      }
       if (state && state.dogs && state.dogs.length && !selectedDogId) {
         const idle = state.dogs.find((d) => d.unlocked && d.state === 0 && !d.guarding);
         if (idle) selectedDogId = idle.id;
@@ -126,7 +142,8 @@ function mount(el) {
       }
     } finally {
       loading = false;
-      if (!disposed) { render(); startPolling(); }
+      // 正在编辑同游配置时不重渲染，避免轮询把输入焦点冲掉。
+      if (!disposed) { if (!companionEditing) render(); startPolling(); }
     }
   }
 
@@ -321,30 +338,51 @@ function mount(el) {
     return html;
   }
 
+  function renderCompanionConfig() {
+    const role = companionConfig.role;
+    let html = '<div class="pt-section"><h3>同游联动自动化</h3>';
+    html += '<div class="pt-field"><label>本号角色</label><select data-companion="role">';
+    html += `<option value="none" ${role === 'none' ? 'selected' : ''}>不参与（单人出发按自动化开关）</option>`;
+    html += `<option value="inviter" ${role === 'inviter' ? 'selected' : ''}>邀请方 · 小号（比熊出发后邀请大号）</option>`;
+    html += `<option value="rider" ${role === 'rider' ? 'selected' : ''}>蹭车方 · 大号（只接小号邀请，不单人出发）</option>`;
+    html += '</select></div>';
+    if (role === 'inviter') {
+      html += `<div class="pt-field"><label>大号 uid</label><input data-companion="targetUid" inputmode="numeric" placeholder="要邀请的大号 uid（好友列表里有）" value="${esc(companionConfig.targetUid)}"></div>`;
+      html += '<div class="pt-note">比熊歇够自动出发（食物不够按购买开关自动买），出发后自动邀请大号。需同时开「宠物旅行自动化」总开关和自动购买/货币开关。</div>';
+    } else if (role === 'rider') {
+      html += `<div class="pt-field"><label>小号白名单 uid</label><input data-companion="whitelist" inputmode="numeric" placeholder="多个小号 uid，逗号分隔" value="${esc(companionConfig.whitelist)}"></div>`;
+      html += '<div class="pt-note">只接白名单小号的邀请。比熊永不派；护主犬守护中或 20 点后不派，晚间自动回看护位刷礼盒。需同时开「宠物旅行自动化」总开关，建议开自动领结算/领信。</div>';
+    }
+    html += `<div class="pt-actions"><button class="pt-btn primary" data-action="save-companion" ${actionBusy ? 'disabled' : ''}>保存同游配置</button></div>`;
+    html += '</div>';
+    return html;
+  }
+
   function renderInvitesTab() {
     if (!state) return '';
     const invites = state.invites || { sent: [], received: [] };
-    let html = '<div class="pt-section"><h3>同游邀请</h3>';
+    let html = renderCompanionConfig();
+    html += '<div class="pt-section"><h3>同游邀请</h3>';
     html += `<div class="pt-note">邀请码：${esc(state.inviteCode || '—')}${state.inviteDeadline ? `（邀请窗口至 ${fmtTime(state.inviteDeadline)}）` : ''}</div>`;
     html += '<h4>收到的邀请</h4>';
     if (!(invites.received || []).length) html += '<div class="pt-empty">暂无收到的同游邀请。</div>';
     else {
       html += '<div class="pt-list">';
       for (const inv of invites.received) {
-        html += `<div class="pt-item"><div><b>${esc(inv.nickname || inv.uid)}</b><span class="pt-muted"> 行程约 ${inv.durationMin || Math.round((inv.durationSec || 0) / 60)} 分钟</span></div><div class="pt-actions"><button class="pt-btn small primary" data-action="accept-invite" data-uid="${esc(inv.uid)}" ${actionBusy ? 'disabled' : ''}>接受</button><button class="pt-btn small" data-action="refuse-invite" data-uid="${esc(inv.uid)}" ${actionBusy ? 'disabled' : ''}>拒绝</button></div></div>`;
+        html += `<div class="pt-item"><div><b>${esc(inv.nickname || inv.uid)}</b><span class="pt-muted"> uid ${esc(inv.uid)} · 行程约 ${inv.durationMin || Math.round((inv.durationSec || 0) / 60)} 分钟</span></div><div class="pt-actions"><button class="pt-btn small primary" data-action="accept-invite" data-uid="${esc(inv.uid)}" data-code="${esc(inv.inviteCode || '')}" ${actionBusy ? 'disabled' : ''}>带出行页选的狗接受</button></div></div>`;
       }
       html += '</div>';
     }
-    html += '<h4>可邀请的好友</h4>';
+    html += '<h4>好友（uid 填到上方配置里）</h4>';
     const invitable = (invites.sent || []).filter((row) => Number(row.state) === 1);
     const traveling = (invites.sent || []).filter((row) => Number(row.state) === 3);
     const companions = (invites.sent || []).filter((row) => Number(row.state) === 6);
     if (!invitable.length && !traveling.length && !companions.length) html += '<div class="pt-empty">暂无好友邀请信息。</div>';
     else {
       html += '<div class="pt-list">';
-      for (const row of invitable) html += `<div class="pt-item"><div><b>${esc(row.nickname || row.uid)}</b><span class="pt-muted"> Lv${row.level || ''}</span></div><button class="pt-btn small" data-action="send-invite" data-uid="${esc(row.uid)}" ${actionBusy ? 'disabled' : ''}>邀请同游</button></div>`;
-      for (const row of traveling) html += `<div class="pt-item"><div><b>${esc(row.nickname || row.uid)}</b></div><div class="pt-item-state">旅行中${row.endTime ? `（预计 ${fmtTime(row.endTime)} 归家）` : ''}</div></div>`;
-      for (const row of companions) html += `<div class="pt-item"><div><b>${esc(row.nickname || row.uid)}</b></div><div class="pt-item-state">已同行</div></div>`;
+      for (const row of invitable) html += `<div class="pt-item"><div><b>${esc(row.nickname || row.uid)}</b><span class="pt-muted"> uid ${esc(row.uid)} · Lv${row.level || ''}</span></div><button class="pt-btn small" data-action="send-invite" data-uid="${esc(row.uid)}" ${actionBusy ? 'disabled' : ''}>邀请同游</button></div>`;
+      for (const row of traveling) html += `<div class="pt-item"><div><b>${esc(row.nickname || row.uid)}</b><span class="pt-muted"> uid ${esc(row.uid)}</span></div><div class="pt-item-state">旅行中${row.endTime ? `（预计 ${fmtTime(row.endTime)} 归家）` : ''}</div></div>`;
+      for (const row of companions) html += `<div class="pt-item"><div><b>${esc(row.nickname || row.uid)}</b><span class="pt-muted"> uid ${esc(row.uid)}</span></div><div class="pt-item-state">已同行</div></div>`;
       html += '</div>';
     }
     html += '</div>';
@@ -430,6 +468,16 @@ function mount(el) {
         else if (field === 'toy') selectedToyId = sel.value;
       });
     });
+    el.querySelectorAll('[data-companion]').forEach((input) => {
+      const key = input.getAttribute('data-companion');
+      input.addEventListener('input', () => { companionConfig[key] = input.value; });
+      input.addEventListener('change', () => {
+        companionConfig[key] = input.value;
+        if (key === 'role') render();
+      });
+      input.addEventListener('focus', () => { companionEditing = true; });
+      input.addEventListener('blur', () => { companionEditing = false; });
+    });
     el.querySelectorAll('[data-action]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const action = btn.getAttribute('data-action');
@@ -459,8 +507,30 @@ function mount(el) {
         if (action === 'deploy-dog') { void doAction('启用看护', () => callApi('/api/activity/pet-travel/dog/deploy', { method: 'POST', body: JSON.stringify({ dogId: btn.getAttribute('data-dog') }) })); return; }
         if (action === 'unlock-card') { void doAction('碎片解锁明信片', () => callApi('/api/activity/pet-travel/card/unlock', { method: 'POST', body: JSON.stringify({ cardId: btn.getAttribute('data-card') }) })); return; }
         if (action === 'send-invite') { void doAction('邀请同游', () => callApi('/api/activity/pet-travel/invite/send', { method: 'POST', body: JSON.stringify({ uid: btn.getAttribute('data-uid') }) })); return; }
-        if (action === 'accept-invite') { void doAction('接受同游邀请', () => callApi('/api/activity/pet-travel/invite/accept', { method: 'POST', body: JSON.stringify({ uid: btn.getAttribute('data-uid') }) })); return; }
-        if (action === 'refuse-invite') { void doAction('拒绝同游邀请', () => callApi('/api/activity/pet-travel/invite/refuse', { method: 'POST', body: JSON.stringify({ uid: btn.getAttribute('data-uid') }) })); return; }
+        if (action === 'accept-invite') {
+          // 接受邀请没有单独方法：带同游字段出发即上车，用出行页选的狗和食物。
+          if (!selectedDogId || !selectedFoodId) { toast('先在出行页选好宠物犬和行囊食物再接受', 'error'); return; }
+          void doAction('接受同游邀请', () => callApi('/api/activity/pet-travel/place', {
+            method: 'POST',
+            body: JSON.stringify({
+              foodId: selectedFoodId, foodCount: 1, toyId: selectedToyId || undefined, toyCount: 1,
+              dogId: selectedDogId, companionUid: btn.getAttribute('data-uid'),
+              companionFlag: 1, inviteCode: btn.getAttribute('data-code') || '',
+            }),
+          }));
+          return;
+        }
+        if (action === 'save-companion') {
+          void doAction('保存同游配置', () => callApi('/api/automation', {
+            method: 'POST',
+            body: JSON.stringify({
+              travel_companion_role: companionConfig.role,
+              travel_companion_target_uid: companionConfig.targetUid,
+              travel_companion_whitelist: companionConfig.whitelist,
+            }),
+          }));
+          return;
+        }
       });
     });
   }

@@ -28,6 +28,10 @@ const {
     canGuard,
     pickTravelFood,
     pickTravelToy,
+    pickRiderDog,
+    companionRole,
+    parseUidList,
+    beijingHour,
     isTraveling,
 } = require('../automation');
 
@@ -386,5 +390,196 @@ describe('自动化一轮', () => {
         }, deps);
         assert.equal(summary.skipped, true);
         assert.equal(summary.reason, 'expired');
+    });
+});
+
+describe('同游联动', () => {
+    // 2026-12-12 北京时间 15:00 / 21:00（活动期内）。
+    const NOW_15 = Date.UTC(2026, 11, 12, 7, 0, 0) / 1000;
+    const NOW_21 = Date.UTC(2026, 11, 12, 13, 0, 0) / 1000;
+
+    function dog(id, name, speed, extra = {}) {
+        return { id, name, unlocked: true, state: 0, speed, speedBonus: speed / 100, ...extra };
+    }
+    function baseState(overrides = {}) {
+        return {
+            settlePending: false,
+            trip: { remainingSec: 0, traveling: false },
+            letters: [],
+            dogs: [
+                dog('90031', '比熊犬', 500),
+                dog('90021', '护主犬', 500),
+                dog('90011', '柯基', 200),
+                dog('90002', '牧羊犬', 100),
+            ],
+            foods: [
+                { id: '8010011', name: '宠物香肠', level: 1, unlockLevel: 1, rarity: 1, unlocked: true, owned: 3, shop: { goodsId: '30001', currency_id: '1001' }, currency: '金币', price: 10000 },
+                { id: '8010021', name: '宠物罐头', level: 2, unlockLevel: 2, rarity: 2, unlocked: true, owned: 1, shop: { goodsId: '30002', currency_id: '1001' }, currency: '金币', price: 30000 },
+            ],
+            toys: [{ id: '70110003', name: '小铜锅', rarity: 1, count: 2 }],
+            invites: { sent: [], received: [] },
+            companions: [],
+            inviteDeadline: 0,
+            guardDogId: '',
+            ...overrides,
+        };
+    }
+    function mockCompanionDeps(state, nowSec) {
+        const calls = [];
+        let current = state;
+        const deps = {
+            getTravelActivity: async () => current,
+            getTravelPass: async () => ({ claimable: [], tiers: [] }),
+            claimTravelLetter: async () => ({ rewards: [] }),
+            claimTravelSettle: async () => { current = { ...current, settlePending: false }; return { ok: true }; },
+            claimTravelPass: async () => ({ claimed: [] }),
+            buyTravelFood: async (goodsId) => {
+                calls.push(['buy', goodsId]);
+                current = {
+                    ...current,
+                    foods: current.foods.map((f) => (f.shop && f.shop.goodsId === goodsId ? { ...f, owned: f.owned + 1 } : f)),
+                };
+                return { ok: true };
+            },
+            placeTravelItem: async (input) => { calls.push(['place', input]); return { ok: true }; },
+            withdrawTravelDog: async () => { calls.push('withdraw'); return { ok: true }; },
+            deployTravelDog: async (dogId) => { calls.push(['deploy', dogId]); return { ok: true }; },
+            sendTravelInvite: async (uid) => { calls.push(['invite', uid]); return { ok: true, expireMinutes: 30 }; },
+            getServerTimeSec: () => nowSec,
+            log: () => {},
+            sleep: async () => {},
+        };
+        return { deps, calls };
+    }
+    const inviterAuto = {
+        travel_auto_enabled: true,
+        travel_auto_buy_food: true,
+        travel_auto_buy_allow_gold: true,
+        travel_companion_role: 'inviter',
+        travel_companion_target_uid: '1006806548',
+    };
+    const riderAuto = {
+        travel_auto_enabled: true,
+        travel_auto_claim_settle: true,
+        travel_auto_buy_food: true,
+        travel_auto_buy_allow_gold: true,
+        travel_companion_role: 'rider',
+        travel_companion_whitelist: '111,222',
+    };
+
+    it('beijingHour / parseUidList / companionRole 基础判定', () => {
+        assert.equal(beijingHour(NOW_15), 15);
+        assert.equal(beijingHour(NOW_21), 21);
+        assert.deepEqual(parseUidList('111, 222，333'), ['111', '222', '333']);
+        assert.equal(companionRole({ travel_companion_role: 'rider' }), 'rider');
+        assert.equal(companionRole({ travel_companion_role: 'x' }), 'none');
+        assert.equal(isTravelAutomationEnabled({ travel_auto_enabled: true, travel_companion_role: 'inviter' }), true);
+    });
+
+    it('邀请方：比熊空闲出发后邀请大号', async () => {
+        const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 1);
+        assert.equal(summary.invited, 1);
+        assert.equal(summary.errors, 0);
+        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90031');
+        assert.deepEqual(calls.find((c) => Array.isArray(c) && c[0] === 'invite'), ['invite', '1006806548']);
+    });
+
+    it('邀请方：食物库存为 0 时自动购买再出发邀请', async () => {
+        const state = baseState();
+        state.foods = state.foods.map((f) => ({ ...f, owned: 0 }));
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.bought, 1);
+        assert.equal(summary.trip, 1);
+        assert.equal(summary.invited, 1);
+        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'buy'));
+    });
+
+    it('邀请方：比熊休息中不出发不邀请', async () => {
+        const state = baseState();
+        state.dogs = state.dogs.map((d) => (d.name === '比熊犬'
+            ? { ...d, state: 3, resting: true, restRemainingSec: 7200 } : d));
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+        assert.equal(summary.invited, 0);
+        assert.equal(calls.length, 0);
+    });
+
+    it('邀请方：旅行中大号未上车且窗口未关，补发邀请', async () => {
+        const state = baseState({
+            trip: { remainingSec: 10000, traveling: true },
+            inviteDeadline: NOW_15 + 600,
+        });
+        state.dogs = state.dogs.map((d) => (d.name === '比熊犬' ? { ...d, state: 2, busy: true } : d));
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+        assert.equal(summary.invited, 1);
+        assert.deepEqual(calls, [['invite', '1006806548']]);
+    });
+
+    it('蹭车方 15 点：接白名单邀请，护主犬空闲可派（比熊排除），带最便宜食物', async () => {
+        const state = baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, inviteCode: 'code-1' }] },
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
+        assert.equal(summary.companion, 1);
+        assert.equal(summary.errors, 0);
+        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90021');
+        assert.equal(place[1].foodId, '8010011');
+        assert.equal(place[1].companionUid, '111');
+        assert.equal(place[1].companionFlag, 1);
+        assert.equal(place[1].inviteCode, 'code-1');
+    });
+
+    it('蹭车方 21 点：护主犬排除改派柯基，护主犬回看护位', async () => {
+        const state = baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '222', nickname: '小号2', durationSec: 11952, inviteCode: 'code-2' }] },
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_21);
+        const summary = await runTravelAutomation(riderAuto, deps);
+        assert.equal(summary.companion, 1);
+        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90011');
+        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'deploy' && c[1] === '90021'));
+    });
+
+    it('蹭车方：非白名单邀请不接', async () => {
+        const state = baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '陌生人', durationSec: 11952, inviteCode: 'code-9' }] },
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
+        assert.equal(summary.companion, 0);
+        assert.equal(calls.filter((c) => Array.isArray(c) && c[0] === 'place').length, 0);
+    });
+
+    it('蹭车方：护主犬守护中不打扰，只剩比熊时不接车', async () => {
+        const state = baseState({
+            guardDogId: '90021',
+            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, inviteCode: 'code-1' }] },
+        });
+        state.dogs = state.dogs.map((d) => {
+            if (d.name === '护主犬') return { ...d, guarding: true };
+            if (d.name === '柯基' || d.name === '牧羊犬') return { ...d, state: 3, resting: true, restRemainingSec: 3600 };
+            return d;
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
+        assert.equal(summary.companion, 0);
+        assert.equal(calls.length, 0);
+    });
+
+    it('pickRiderDog：比熊永不选，护主犬 20 点后不选', () => {
+        const state = baseState();
+        assert.equal(pickRiderDog(state, 15).name, '护主犬');
+        assert.equal(pickRiderDog(state, 20).name, '柯基');
+        assert.equal(pickRiderDog(state, 23).name, '柯基');
     });
 });

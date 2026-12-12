@@ -28,7 +28,8 @@ function registerPetTravelRoutes({ app, provider, getAccountIdFromRequest, canAc
     app.get('/api/activity/pet-travel/card/holders', withAccount((accountId, req) => provider.getPetTravelCardHolders(accountId, req.query && req.query.cardId)));
 
     // 出发：foodId / toyId / dogId 缺省用配置默认值，foodCount 可多份（每份叠加时长）。
-    // 同游出发时再带 companionUid + inviteCode（抓包 field 4/5/6）。
+    // 同游出发（接受邀请）再带 companionUid + companionFlag=1 + inviteCode
+    //（抓包 field 4/5/6，接受邀请没有单独方法，带同游字段出发即上车）。
     app.post('/api/activity/pet-travel/place', withAccount((accountId, req) => provider.placePetTravelItem(accountId, {
         foodId: req.body && req.body.foodId,
         foodCount: req.body && req.body.foodCount,
@@ -36,14 +37,12 @@ function registerPetTravelRoutes({ app, provider, getAccountIdFromRequest, canAc
         toyCount: req.body && req.body.toyCount,
         dogId: req.body && req.body.dogId,
         companionUid: req.body && req.body.companionUid,
+        companionFlag: req.body && req.body.companionFlag,
         inviteCode: req.body && req.body.inviteCode,
     })));
 
     // 邀请好友同游：uid 必填（好友 uid 数字串）。
     app.post('/api/activity/pet-travel/invite/send', withAccount((accountId, req) => provider.sendPetTravelInvite(accountId, req.body && req.body.uid)));
-    // 接受 / 拒绝同游邀请：方法名尚未经抓包证实，失败时错误信息会带服务端原文。
-    app.post('/api/activity/pet-travel/invite/accept', withAccount((accountId, req) => provider.acceptPetTravelInvite(accountId, req.body && req.body.uid)));
-    app.post('/api/activity/pet-travel/invite/refuse', withAccount((accountId, req) => provider.refusePetTravelInvite(accountId, req.body && req.body.uid)));
 
     // 领取初始物品。
     app.post('/api/activity/pet-travel/initial/claim', withAccount((accountId) => provider.claimPetTravelInitialItem(accountId)));
