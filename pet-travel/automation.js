@@ -60,7 +60,43 @@ const GUARD_LOCK_HOUR = 20;
 
 function companionRole(automation) {
     const role = automation && automation.travel_companion_role;
-    return role === 'inviter' || role === 'rider' ? role : 'none';
+    return role === 'inviter' || role === 'rider' || role === 'both' ? role : 'none';
+}
+
+/**
+ * 收到的邀请不带邀请人狗种，只能按整段行程时长推断：4h 食物下
+ * 比熊/护主犬（speed 500）整段约 2h58m，柯基（200）约 3h20m 起。
+ * 实测比熊整段 11952s（3h19m），时长不超过 3h30m 视为比熊/护主犬的车。
+ */
+const FAST_CAR_MAX_DURATION_SEC = 3 * 3600 + 30 * 60;
+function isFastCarInvite(invite) {
+    const duration = number(invite && invite.durationSec);
+    return duration > 0 && duration <= FAST_CAR_MAX_DURATION_SEC;
+}
+
+/**
+ * 同一面板多账号在同一进程里跑自动化，用进程内登记表记每趟车
+ * （按邀请码）已经上车的犬种，蹭车选狗时优先选车上没有的种类。
+ * 手动上车的狗登记不到，凑犬种是尽力而为，不影响上车本身。
+ */
+const carSpeciesRegistry = new Map();
+function recordCarSpecies(inviteCode, dogName) {
+    if (!inviteCode || !dogName) return;
+    let entry = carSpeciesRegistry.get(inviteCode);
+    if (!entry) {
+        entry = { species: new Set(), expiresAt: Date.now() + 6 * 3600 * 1000 };
+        carSpeciesRegistry.set(inviteCode, entry);
+    }
+    entry.species.add(dogName);
+    if (carSpeciesRegistry.size > 64) {
+        for (const [key, value] of carSpeciesRegistry) {
+            if (value.expiresAt < Date.now()) carSpeciesRegistry.delete(key);
+        }
+    }
+}
+function carSpecies(inviteCode) {
+    const entry = inviteCode ? carSpeciesRegistry.get(inviteCode) : null;
+    return entry ? entry.species : new Set();
 }
 
 function parseUidList(value) {
@@ -189,13 +225,30 @@ function pickCheapestFood(state, automation) {
  * 20 点前空闲可派。其余按旅行加点降序选最好的空闲狗。
  * canTravel 本就排除守护中，这里对护主犬再显式判一次，防状态字段口径变化。
  */
-function pickRiderDog(state, hour) {
-    return rankTravelDogs(state && state.dogs).find((dog) => {
+function pickRiderDog(state, hour, options = {}) {
+    const prefNames = Array.isArray(options.prefNames) ? options.prefNames : [];
+    const onCar = options.onCarSpecies instanceof Set ? options.onCarSpecies : new Set();
+    const usable = (dog, allowBichon) => {
         if (!canTravel(dog)) return false;
-        if (dog.name === BICHON_NAME) return false;
+        if (dog.name === BICHON_NAME && !allowBichon) return false;
         if (dog.name === GUARD_DOG_NAME && (hour >= GUARD_LOCK_HOUR || dog.guarding === true)) return false;
         return true;
-    }) || null;
+    };
+    const ranked = rankTravelDogs(state && state.dogs);
+    // 1) 配置的优先顺序（大号柯基>斑点；指定带比熊的小号把比熊写进优先表）。
+    for (const name of prefNames) {
+        const dog = ranked.find((row) => row.name === name && usable(row, true));
+        if (dog) return dog;
+    }
+    // 2) 车上还没有的犬种，凑齐种类。
+    const fresh = ranked.find((dog) => usable(dog, false) && !onCar.has(dog.name));
+    if (fresh) return fresh;
+    // 3) 自己的狗车上都有了，随便哪只都上车。
+    return ranked.find((dog) => usable(dog, false)) || null;
+}
+
+function parseDogPref(value) {
+    return String(value == null ? '' : value).split(/[,，、\s]+/).map((row) => row.trim()).filter(Boolean);
 }
 
 function findDogByName(state, name) {
@@ -332,6 +385,9 @@ async function runTravelAutomation(automation, deps) {
     };
     if (role === 'inviter') {
         await runInviter(automation, deps, state, ctx);
+        state = ctx.getState();
+    } else if (role === 'both') {
+        await runBoth(automation, deps, state, ctx);
         state = ctx.getState();
     } else if (role === 'rider') {
         await runRider(automation, deps, state, ctx);
@@ -518,152 +574,170 @@ async function deployReplacementGuard(deps, state, ctx, tripDogId) {
 }
 
 /**
- * 邀请方（小号）：比熊歇够就出发（食物不够自动买），出发后邀请大号同游。
- * 已在路上时若大号未上车且邀请窗口（出发后 30 分钟）未关，补发邀请。
- * 各小号独立运行，4-5 只比熊的休息周期自然错开，不做中心调度。
+ * 邀请方：出发狗歇够就出发（小号派比熊、大号派护主犬），出发后邀请
+ * 目标列表里的所有人同游；已在路上时窗口未关就给还没上车的补发。
+ * 护主犬 20 点后不出发。返回本轮是否已出发（both 角色排优先级用）。
  */
 async function runInviter(automation, deps, initialState, ctx) {
     const { summary, tlog, skip, run, pause, refresh } = ctx;
     let state = initialState;
-    const targetUid = String(automation.travel_companion_target_uid || '').replace(/\D/g, '');
+    const targets = parseUidList(automation.travel_companion_target_uid);
+    const departDogName = automation.travel_companion_depart_dog === 'guard' ? GUARD_DOG_NAME : BICHON_NAME;
+    const hour = beijingHour(ctx.serverTimeSec());
 
-    const inviteTarget = async () => {
-        if (!targetUid) {
-            skip('companion-no-target', '同游邀请方未配置大号 uid，无法邀请');
+    const inviteTargets = async (currentState) => {
+        if (!targets.length) {
+            skip('companion-no-target', '同游邀请方未配置目标 uid，无法邀请');
             return;
         }
         if (typeof deps.sendTravelInvite !== 'function') {
-            skip('companion-no-invite-api', '宿主未提供发邀请能力，无法邀请大号');
+            skip('companion-no-invite-api', '宿主未提供发邀请能力，无法邀请');
             return;
         }
-        const sent = await run('邀请大号同游', 'send-invite', () => deps.sendTravelInvite(targetUid));
-        if (!sent) return;
-        summary.invited++;
-        tlog(`已邀请大号（uid ${targetUid}）同游，邀请 ${number(sent.expireMinutes) || 30} 分钟内有效`, 'success', { action: 'send-invite', uid: targetUid });
+        const aboard = new Set(((currentState && currentState.companions) || []).map((row) => String(row.uid)));
+        for (const targetUid of targets) {
+            if (aboard.has(targetUid)) continue;
+            const sent = await run('邀请同游', 'send-invite', () => deps.sendTravelInvite(targetUid));
+            if (!sent) continue;
+            summary.invited++;
+            tlog(`已邀请 uid ${targetUid} 同游，邀请 ${number(sent.expireMinutes) || 30} 分钟内有效`, 'success', { action: 'send-invite', uid: targetUid });
+            await pause(STEP_SPACER_MS);
+        }
     };
 
     if (isTraveling(state)) {
-        const already = ((state && state.companions) || []).some((row) => String(row.uid) === targetUid);
         const deadline = number(state && state.inviteDeadline);
-        if (targetUid && !already && deadline > 0 && ctx.serverTimeSec() <= deadline) {
-            await inviteTarget();
+        const aboard = new Set(((state && state.companions) || []).map((row) => String(row.uid)));
+        const pending = targets.filter((uid) => !aboard.has(uid));
+        if (pending.length && deadline > 0 && ctx.serverTimeSec() <= deadline) {
+            await inviteTargets(state);
         } else {
             const left = number(state && state.trip && state.trip.remainingSec);
-            skip('traveling', `比熊旅行中${left > 0 ? `（剩余 ${Math.ceil(left / 60)} 分钟）` : ''}${already ? '，大号已同行' : ''}`);
+            skip('traveling', `${departDogName}旅行中${left > 0 ? `（剩余 ${Math.ceil(left / 60)} 分钟）` : ''}${pending.length ? '' : '，目标已全部同行'}`);
         }
-        return;
+        return true;
     }
     if (isSettlePending(state)) {
         skip('settle-pending', '游历结算待领取，先结算再出发');
-        return;
+        return false;
+    }
+    if (departDogName === GUARD_DOG_NAME && hour >= GUARD_LOCK_HOUR) {
+        skip('guard-locked', '20 点后护主犬不出发，留在看护位刷礼盒');
+        return false;
     }
     try { state = await refresh(); } catch (error) {
         summary.errors++;
         tlog(`出发前刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
-        return;
+        return false;
     }
     if (isTraveling(state)) {
         skip('traveling', '出发前复查发现已有宠物犬在旅行中，跳过本次出发');
-        return;
+        return true;
     }
     if (isSettlePending(state)) {
         skip('settle-pending', '出发前复查发现游历结算待领取，先结算再出发');
-        return;
+        return false;
     }
 
-    let bichon = findDogByName(state, BICHON_NAME);
-    if (!bichon) {
-        skip('no-bichon', '没有已解锁的比熊犬，邀请方无法出发');
-        return;
+    let departDog = findDogByName(state, departDogName);
+    if (!departDog) {
+        skip('no-depart-dog', `没有已解锁的${departDogName}，邀请方无法出发`);
+        return false;
     }
     let didWithdraw = false;
-    if (bichon.guarding === true) {
-        const result = await run('收回守护中的比熊犬', 'withdraw-guard', () => deps.withdrawTravelDog());
-        if (!result) return;
+    if (departDog.guarding === true) {
+        const result = await run(`收回守护中的${departDogName}`, 'withdraw-guard', () => deps.withdrawTravelDog());
+        if (!result) return false;
         didWithdraw = true;
-        tlog('已收回守护中的「比熊犬」，准备出发邀请大号', 'success', { action: 'withdraw-guard', dogId: bichon.id });
+        tlog(`已收回守护中的「${departDogName}」，准备出发邀请同游`, 'success', { action: 'withdraw-guard', dogId: departDog.id });
         await pause(STEP_SPACER_MS);
         try { state = await refresh(); } catch (error) {
             summary.errors++;
             tlog(`收回后刷新状态失败: ${(error && error.message) || error}，本轮不出发`, 'error', { action: 'refresh' });
-            return;
+            return false;
         }
-        bichon = findDogByName(state, BICHON_NAME);
+        departDog = findDogByName(state, departDogName);
     }
-    if (!bichon || !canTravel(bichon)) {
-        const rest = bichon ? number(bichon.restRemainingSec) : 0;
-        skip('bichon-not-ready', rest > 0
-            ? `比熊休息剩余 ${Math.ceil(rest / 60)} 分钟，歇够再出发`
-            : '比熊当前不可出游（旅行/疲劳/守护中）');
+    if (!departDog || !canTravel(departDog)) {
+        const rest = departDog ? number(departDog.restRemainingSec) : 0;
+        skip('depart-dog-not-ready', rest > 0
+            ? `${departDogName}休息剩余 ${Math.ceil(rest / 60)} 分钟，歇够再出发`
+            : `${departDogName}当前不可出游（旅行/疲劳/守护中）`);
         if (didWithdraw) await deployReplacementGuard(deps, state, ctx, null);
-        return;
+        return false;
     }
 
     const acquired = await acquireFood(automation, deps, state, ctx, pickTravelFood);
     if (!acquired) {
         if (didWithdraw) await deployReplacementGuard(deps, ctx.getState(), ctx, null);
-        return;
+        return false;
     }
     state = acquired.state;
-    bichon = findDogByName(state, BICHON_NAME);
-    if (!bichon || !canTravel(bichon)) {
-        skip('dog-state-changed', '购买后比熊状态变化，本轮不出发，下一轮重新判断');
+    departDog = findDogByName(state, departDogName);
+    if (!departDog || !canTravel(departDog)) {
+        skip('dog-state-changed', `购买后${departDogName}状态变化，本轮不出发，下一轮重新判断`);
         if (didWithdraw) await deployReplacementGuard(deps, state, ctx, null);
-        return;
+        return false;
     }
 
     const toy = pickTravelToy(state);
-    const trip = await run('比熊自动出发', 'place-item', () => deps.placeTravelItem({
+    const trip = await run(`${departDogName}自动出发`, 'place-item', () => deps.placeTravelItem({
         foodId: acquired.food.id,
         toyId: toy ? toy.id : '',
-        dogId: bichon.id,
+        dogId: departDog.id,
         foodCount: 1,
         toyCount: 1,
     }));
-    if (!trip) return;
+    if (!trip) return false;
     summary.trip++;
-    tlog(`比熊已出发：带「${acquired.food.name || acquired.food.id}」×1${toy ? ` + 「${toy.name || toy.id}」×1` : '（无玩具库存，不带玩具）'}`, 'success', {
-        action: 'place-item', dogId: bichon.id, foodId: acquired.food.id, toyId: toy ? toy.id : '',
+    tlog(`${departDogName}已出发：带「${acquired.food.name || acquired.food.id}」×1${toy ? ` + 「${toy.name || toy.id}」×1` : '（无玩具库存，不带玩具）'}`, 'success', {
+        action: 'place-item', dogId: departDog.id, foodId: acquired.food.id, toyId: toy ? toy.id : '',
     });
 
-    if (didWithdraw) {
-        await pause(STEP_SPACER_MS);
-        try { state = await refresh(); } catch (error) {
-            summary.errors++;
-            tlog(`出发后刷新状态失败: ${(error && error.message) || error}，本轮不换岗`, 'error', { action: 'refresh' });
-        }
-        if (state) await deployReplacementGuard(deps, state, ctx, bichon.id);
-    }
     await pause(STEP_SPACER_MS);
-    await inviteTarget();
+    try { state = await refresh(); } catch (error) {
+        summary.errors++;
+        tlog(`出发后刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
+        state = null;
+    }
+    if (state) {
+        recordCarSpecies(state.inviteCode, departDogName);
+        if (didWithdraw) await deployReplacementGuard(deps, state, ctx, departDog.id);
+    }
+    await inviteTargets(state);
+    return true;
 }
 
 /** 蹭车方接车：只接白名单小号的待处理邀请，带同游字段出发即完成接受。 */
 async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, hour) {
     const { summary, tlog, skip, run } = ctx;
-    if (!whitelist.length) {
-        skip('companion-no-whitelist', '蹭车方未配置小号白名单，不接任何邀请');
-        return;
-    }
+    // 白名单为空 = 谁的车都接；但只接比熊/护主犬的快车（按行程时长推断狗种）。
     const received = ((state && state.invites && state.invites.received) || [])
-        .filter((row) => number(row.state) === 1 && whitelist.includes(String(row.uid)) && row.inviteCode);
+        .filter((row) => number(row.state) === 1 && row.inviteCode
+            && (!whitelist.length || whitelist.includes(String(row.uid)))
+            && isFastCarInvite(row));
     if (!received.length) {
-        skip('no-invite', '当前没有白名单小号的同游邀请');
-        return;
+        skip('no-invite', whitelist.length
+            ? '当前没有白名单小号的同游邀请'
+            : '当前没有比熊/护主犬的同游邀请');
+        return false;
     }
     const invite = received[0];
-    const dog = pickRiderDog(state, hour);
+    const dog = pickRiderDog(state, hour, {
+        prefNames: parseDogPref(automation.travel_companion_dog_pref),
+        onCarSpecies: carSpecies(invite.inviteCode),
+    });
     if (!dog) {
         skip('no-rider-dog', '没有可接车的空闲宠物犬（比熊锁死，护主犬守护中或 20 点后排除，其余休息/旅行中）');
-        return;
+        return false;
     }
     const acquired = await acquireFood(automation, deps, state, ctx, pickCheapestFood);
-    if (!acquired) return;
+    if (!acquired) return false;
     const freshDog = rankTravelDogs(acquired.state && acquired.state.dogs)
         .find((row) => String(row.id) === String(dog.id));
     if (!freshDog || !canTravel(freshDog)) {
         skip('dog-state-changed', '购买后宠物犬状态变化，本轮不接车，下一轮重新判断');
-        return;
+        return false;
     }
     const toy = pickTravelToy(acquired.state);
     const trip = await run('蹭车出发', 'companion-place', () => deps.placeTravelItem({
@@ -676,12 +750,14 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
         companionFlag: 1,
         inviteCode: invite.inviteCode,
     }));
-    if (!trip) return;
+    if (!trip) return false;
     summary.companion++;
     summary.trip++;
-    tlog(`已蹭车：「${dog.name || dog.id}」跟 ${invite.nickname || invite.uid} 的比熊同游（整段约 ${Math.round(number(invite.durationSec) / 60)} 分钟）`, 'success', {
+    recordCarSpecies(invite.inviteCode, dog.name);
+    tlog(`已蹭车：「${dog.name || dog.id}」跟 ${invite.nickname || invite.uid} 同游（整段约 ${Math.round(number(invite.durationSec) / 60)} 分钟）`, 'success', {
         action: 'companion-place', dogId: dog.id, uid: String(invite.uid),
     });
+    return true;
 }
 
 /** 护主犬晚间回位：20 点后若在家且不在看护位，部署看护，保证 23:58 前刷礼盒。 */
@@ -699,6 +775,57 @@ async function ensureGuardDogHome(deps, state, ctx) {
     if (!deployed) return;
     summary.guard++;
     tlog('护主犬已回看护位，0 点礼盒不受影响', 'success', { action: 'deploy-guard-dog', dogId: guardDog.id });
+}
+
+/**
+ * 双角色：既出发邀请、也接别人的车。
+ * 大号 depart_first=true：护主犬好了先出发邀全部小号，没出发成再接小号的车。
+ * 小号 depart_first=false：先排队上大号的车，没车再自己比熊出发邀大号。
+ * 晚间确保护主犬回看护位（与 rider 同口径）。
+ */
+async function runBoth(automation, deps, initialState, ctx) {
+    const { summary, tlog, skip, refresh } = ctx;
+    let state = initialState;
+    const whitelist = parseUidList(automation.travel_companion_whitelist);
+    const hour = beijingHour(ctx.serverTimeSec());
+
+    if (isTraveling(state)) {
+        await runInviter(automation, deps, state, ctx);
+        state = ctx.getState();
+    } else if (isSettlePending(state)) {
+        skip('settle-pending', '游历结算待领取，先结算再出发/接车');
+    } else if (automation.travel_companion_depart_first === true) {
+        const departed = await runInviter(automation, deps, state, ctx);
+        state = ctx.getState();
+        if (!departed && state && !isTraveling(state) && !isSettlePending(state)) {
+            await acceptCompanionInvite(automation, deps, state, ctx, whitelist, hour);
+            state = ctx.getState();
+        }
+    } else {
+        try { state = await refresh(); } catch (error) {
+            summary.errors++;
+            tlog(`接车前刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
+            state = null;
+        }
+        let boarded = false;
+        if (state && !isTraveling(state) && !isSettlePending(state)) {
+            boarded = await acceptCompanionInvite(automation, deps, state, ctx, whitelist, hour);
+            state = ctx.getState();
+        }
+        if (!boarded && state && !isTraveling(state)) {
+            await runInviter(automation, deps, state, ctx);
+            state = ctx.getState();
+        }
+    }
+
+    if (hour >= GUARD_LOCK_HOUR && !isTraveling(state)) {
+        try { state = await refresh(); } catch (error) {
+            summary.errors++;
+            tlog(`护主犬回位前刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
+            return;
+        }
+        if (state) await ensureGuardDogHome(deps, state, ctx);
+    }
 }
 
 /**
@@ -942,6 +1069,11 @@ module.exports = {
     startTrip,
     runInviter,
     runRider,
+    runBoth,
+    isFastCarInvite,
+    parseDogPref,
+    recordCarSpecies,
+    carSpecies,
     isTravelAutomationEnabled,
     isActivityActive,
     rankTravelDogs,

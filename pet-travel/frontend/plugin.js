@@ -68,7 +68,7 @@ function mount(el) {
   let selectedToyId = '';
   let actionBusy = '';
   // 同游联动配置（宿主 automation 配置，活动页读写；轮询重渲染时靠闭包值保留输入）。
-  let companionConfig = { role: 'none', targetUid: '', whitelist: '' };
+  let companionConfig = { role: 'none', targetUid: '', whitelist: '', departDog: '', dogPref: '', departFirst: false };
   let companionLoaded = false;
   let companionEditing = false;
 
@@ -120,9 +120,12 @@ function mount(el) {
           const settings = await callApi('/api/settings');
           const auto = (settings && settings.automation) || {};
           companionConfig = {
-            role: ['inviter', 'rider'].includes(auto.travel_companion_role) ? auto.travel_companion_role : 'none',
+            role: ['inviter', 'rider', 'both'].includes(auto.travel_companion_role) ? auto.travel_companion_role : 'none',
             targetUid: String(auto.travel_companion_target_uid || ''),
             whitelist: String(auto.travel_companion_whitelist || ''),
+            departDog: String(auto.travel_companion_depart_dog || ''),
+            dogPref: String(auto.travel_companion_dog_pref || ''),
+            departFirst: auto.travel_companion_depart_first === true,
           };
         } catch { /* 配置读不到时保持默认，保存时以输入为准 */ }
       }
@@ -345,13 +348,29 @@ function mount(el) {
     html += `<option value="none" ${role === 'none' ? 'selected' : ''}>不参与（单人出发按自动化开关）</option>`;
     html += `<option value="inviter" ${role === 'inviter' ? 'selected' : ''}>邀请方 · 小号（比熊出发后邀请大号）</option>`;
     html += `<option value="rider" ${role === 'rider' ? 'selected' : ''}>蹭车方 · 大号（只接小号邀请，不单人出发）</option>`;
+    html += `<option value="both" ${role === 'both' ? 'selected' : ''}>双角色（出发邀请 + 接车）</option>`;
     html += '</select></div>';
-    if (role === 'inviter') {
-      html += `<div class="pt-field"><label>大号 uid</label><input data-companion="targetUid" inputmode="numeric" placeholder="要邀请的大号 uid（好友列表里有）" value="${esc(companionConfig.targetUid)}"></div>`;
-      html += '<div class="pt-note">比熊歇够自动出发（食物不够按购买开关自动买），出发后自动邀请大号。需同时开「宠物旅行自动化」总开关和自动购买/货币开关。</div>';
+    if (role === 'inviter' || role === 'both') {
+      html += `<div class="pt-field"><label>邀请目标 uid</label><input data-companion="targetUid" placeholder="多个 uid 逗号分隔（好友列表里有）" value="${esc(companionConfig.targetUid)}"></div>`;
+      html += '<div class="pt-field"><label>出发派哪只狗</label><select data-companion="departDog">';
+      html += `<option value="" ${!companionConfig.departDog ? 'selected' : ''}>比熊犬（小号默认）</option>`;
+      html += `<option value="guard" ${companionConfig.departDog === 'guard' ? 'selected' : ''}>护主犬（大号，20 点后不出发）</option>`;
+      html += '</select></div>';
+    }
+    if (role === 'rider' || role === 'both') {
+      html += `<div class="pt-field"><label>接车白名单 uid</label><input data-companion="whitelist" placeholder="留空 = 谁的比熊/护主犬车都接" value="${esc(companionConfig.whitelist)}"></div>`;
+      html += `<div class="pt-field"><label>接车选狗优先</label><input data-companion="dogPref" placeholder="狗名逗号分隔，如 柯基犬,斑点狗" value="${esc(companionConfig.dogPref)}"></div>`;
+    }
+    if (role === 'both') {
+      html += '<div class="pt-field"><label>出发优先</label><select data-companion="departFirst">';
+      html += `<option value="" ${!companionConfig.departFirst ? 'selected' : ''}>否（先排队上车，没车再自己出发）</option>`;
+      html += `<option value="1" ${companionConfig.departFirst ? 'selected' : ''}>是（护主犬好了先出发邀人）</option>`;
+      html += '</select></div>';
+      html += '<div class="pt-note">上车时优先带车上还没有的犬种凑齐种类，自己的狗车上都有就随便带。需同时开「宠物旅行自动化」总开关和自动购买/货币开关。</div>';
+    } else if (role === 'inviter') {
+      html += '<div class="pt-note">出发狗歇够自动出发（食物不够按购买开关自动买），出发后自动邀请目标。需同时开「宠物旅行自动化」总开关和自动购买/货币开关。</div>';
     } else if (role === 'rider') {
-      html += `<div class="pt-field"><label>小号白名单 uid</label><input data-companion="whitelist" inputmode="numeric" placeholder="多个小号 uid，逗号分隔" value="${esc(companionConfig.whitelist)}"></div>`;
-      html += '<div class="pt-note">只接白名单小号的邀请。比熊永不派；护主犬守护中或 20 点后不派，晚间自动回看护位刷礼盒。需同时开「宠物旅行自动化」总开关，建议开自动领结算/领信。</div>';
+      html += '<div class="pt-note">只接比熊/护主犬的车。比熊永不派（写进选狗优先的除外）；护主犬守护中或 20 点后不派，晚间自动回看护位刷礼盒。需同时开「宠物旅行自动化」总开关，建议开自动领结算/领信。</div>';
     }
     html += `<div class="pt-actions"><button class="pt-btn primary" data-action="save-companion" ${actionBusy ? 'disabled' : ''}>保存同游配置</button></div>`;
     html += '</div>';
@@ -527,6 +546,9 @@ function mount(el) {
               travel_companion_role: companionConfig.role,
               travel_companion_target_uid: companionConfig.targetUid,
               travel_companion_whitelist: companionConfig.whitelist,
+              travel_companion_depart_dog: companionConfig.departDog,
+              travel_companion_dog_pref: companionConfig.dogPref,
+              travel_companion_depart_first: companionConfig.departFirst === true || companionConfig.departFirst === '1',
             }),
           }));
           return;

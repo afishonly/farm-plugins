@@ -33,6 +33,9 @@ const {
     parseUidList,
     beijingHour,
     isTraveling,
+    isFastCarInvite,
+    recordCarSpecies,
+    carSpecies,
 } = require('../automation');
 
 const PROTO_DIR = path.join(__dirname, '..', 'proto');
@@ -581,5 +584,68 @@ describe('同游联动', () => {
         assert.equal(pickRiderDog(state, 15).name, '护主犬');
         assert.equal(pickRiderDog(state, 20).name, '柯基');
         assert.equal(pickRiderDog(state, 23).name, '柯基');
+    });
+
+    it('双角色大号：护主犬好了出发邀全部小号，20 点后不出发', async () => {
+        const bothAuto = {
+            travel_auto_enabled: true,
+            travel_auto_buy_food: true,
+            travel_auto_buy_allow_gold: true,
+            travel_companion_role: 'both',
+            travel_companion_depart_dog: 'guard',
+            travel_companion_depart_first: true,
+            travel_companion_target_uid: '111,222,333',
+            travel_companion_whitelist: '',
+            travel_companion_dog_pref: '柯基,斑点狗',
+        };
+        const day = mockCompanionDeps(baseState(), NOW_15);
+        const summary = await runTravelAutomation(bothAuto, day.deps);
+        assert.equal(summary.trip, 1);
+        assert.equal(summary.invited, 3);
+        const place = day.calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90021');
+
+        const night = mockCompanionDeps(baseState(), NOW_21);
+        const nightSummary = await runTravelAutomation(bothAuto, night.deps);
+        assert.equal(nightSummary.trip, 0);
+        assert.equal(nightSummary.invited, 0);
+    });
+
+    it('无白名单：只接比熊/护主快车，慢车不接；接车优先柯基', async () => {
+        assert.equal(isFastCarInvite({ durationSec: 11952 }), true);
+        assert.equal(isFastCarInvite({ durationSec: 14000 }), false);
+        const auto = {
+            travel_auto_enabled: true,
+            travel_auto_buy_food: true,
+            travel_auto_buy_allow_gold: true,
+            travel_companion_role: 'rider',
+            travel_companion_whitelist: '',
+            travel_companion_dog_pref: '柯基,斑点狗',
+        };
+        const slow = mockCompanionDeps(baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '慢车', durationSec: 14000, inviteCode: 'slow-1' }] },
+        }), NOW_15);
+        assert.equal((await runTravelAutomation(auto, slow.deps)).companion, 0);
+
+        const fast = mockCompanionDeps(baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '快车', durationSec: 11952, inviteCode: 'fast-1' }] },
+        }), NOW_15);
+        const summary = await runTravelAutomation(auto, fast.deps);
+        assert.equal(summary.companion, 1);
+        const place = fast.calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90011');
+    });
+
+    it('凑犬种：优先选车上没有的种类，都有了随便带', () => {
+        recordCarSpecies('car-x', '护主犬');
+        recordCarSpecies('car-x', '柯基');
+        const state = baseState();
+        const dog = pickRiderDog(state, 15, { prefNames: [], onCarSpecies: carSpecies('car-x') });
+        assert.equal(dog.name, '牧羊犬');
+        recordCarSpecies('car-x', '牧羊犬');
+        const any = pickRiderDog(state, 15, { prefNames: [], onCarSpecies: carSpecies('car-x') });
+        assert.equal(any.name, '护主犬');
+        const bichon = pickRiderDog(state, 15, { prefNames: ['比熊犬'], onCarSpecies: carSpecies('car-x') });
+        assert.equal(bichon.name, '比熊犬');
     });
 });
