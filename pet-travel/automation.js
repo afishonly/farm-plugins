@@ -942,8 +942,15 @@ function buildTravelService(ctx) {
         } catch { return ''; }
     };
 
+    const runtimePaths = safeRequire('../../src/config/runtime-paths');
+    const accountId = ctx && typeof ctx.accountId === 'function' ? String(ctx.accountId() || '') : '';
+    const claimedSettleFile = runtimePaths && typeof runtimePaths.getDataFile === 'function' && accountId
+        ? runtimePaths.getDataFile(`pet-travel-claimed-settle-${accountId}.json`)
+        : '';
+
     return createTravelService({
         client,
+        claimedSettleFile,
         getBagItems,
         getGuardDogId,
         getServerTimeSec: utils && utils.getServerTimeSec ? utils.getServerTimeSec : undefined,

@@ -10,6 +10,7 @@
  */
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 
 const ACTIVITY_ID = 2026122501;
@@ -72,12 +73,29 @@ function createTravelService(deps = {}) {
     // 背包读数（卡册并集 / 食物库存 / 碎片数）：worker 侧由 ctx.game.getBagItems 提供；
     // 未注入时返回空，界面只显示服务端直出的数据，不伪造。
     const claimedSettleKeys = new Set();
+    const claimedSettleFile = deps.claimedSettleFile || '';
+    if (claimedSettleFile) {
+        try {
+            for (const key of JSON.parse(fs.readFileSync(claimedSettleFile, 'utf8'))) {
+                if (key) claimedSettleKeys.add(String(key));
+            }
+        } catch { /* 无记账文件时从空开始 */ }
+    }
+    function rememberClaimedSettle(key) {
+        if (!key || claimedSettleKeys.has(key)) return;
+        claimedSettleKeys.add(key);
+        if (!claimedSettleFile) return;
+        try {
+            fs.mkdirSync(path.dirname(claimedSettleFile), { recursive: true });
+            fs.writeFileSync(claimedSettleFile, JSON.stringify([...claimedSettleKeys]));
+        } catch { /* 落盘失败不阻塞领取，内存记账仍生效 */ }
+    }
     let lastSettleKey = '';
     function settlePendingNow(data) {
         const key = settleKey(data);
         if (key) lastSettleKey = key;
         if (!settleIsPending(data)) {
-            if (key) claimedSettleKeys.add(key);
+            if (key) rememberClaimedSettle(key);
             return false;
         }
         if (key && claimedSettleKeys.has(key)) return false;
@@ -530,10 +548,20 @@ function createTravelService(deps = {}) {
     }
 
     async function claimTravelSettle() {
-        const reply = await client.claimSettle();
-        const key = settleKey(reply.data || reply) || lastSettleKey;
-        if (key) claimedSettleKeys.add(key);
-        return { ok: true, data: reply.data || reply || null };
+        try {
+            const reply = await client.claimSettle();
+            const key = settleKey(reply.data || reply) || lastSettleKey;
+            if (key) rememberClaimedSettle(key);
+            return { ok: true, data: reply.data || reply || null };
+        } catch (error) {
+            // 服务端明确说没有可领取的结算（1049013）：这张结算单已处理完，
+            // 记账后状态不再判待领；错误仍上抛，自动化按已清标记继续。
+            const message = String((error && error.message) || error);
+            if (/1049013|没有可领取|无可领取/.test(message) && lastSettleKey) {
+                rememberClaimedSettle(lastSettleKey);
+            }
+            throw error;
+        }
     }
 
     async function buyTravelFood(goodsId, count = 1) {
