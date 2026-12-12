@@ -66,9 +66,9 @@ function companionRole(automation) {
 /**
  * 收到的邀请不带邀请人狗种，只能按整段行程时长推断：4h 食物下
  * 比熊/护主犬（speed 500）整段约 2h58m，柯基（200）约 3h20m 起。
- * 实测比熊整段 11952s（3h19m），时长不超过 3h30m 视为比熊/护主犬的车。
+ * 比熊/护主犬旅行加快 +5%，4h 食物整段约 3h48m；超过 3h50m 的不是比熊/护主犬的车，不接。
  */
-const FAST_CAR_MAX_DURATION_SEC = 3 * 3600 + 30 * 60;
+const FAST_CAR_MAX_DURATION_SEC = 3 * 3600 + 50 * 60;
 function isFastCarInvite(invite) {
     const duration = number(invite && invite.durationSec);
     return duration > 0 && duration <= FAST_CAR_MAX_DURATION_SEC;
@@ -711,15 +711,16 @@ async function runInviter(automation, deps, initialState, ctx) {
 /** 蹭车方接车：只接白名单小号的待处理邀请，带同游字段出发即完成接受。 */
 async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, hour) {
     const { summary, tlog, skip, run } = ctx;
-    // 白名单为空 = 谁的车都接。邀请不带狗种、每只狗只加 5% 时长区分不了，
-    // 不做时长过滤；自家小号只派比熊邀请，陌生人车接了也不亏。
+    // 白名单为空 = 谁的车都接，但只接比熊/护主犬的车：邀请不带狗种，
+    // 按整段时长判断，超过 3h50m 的不接。
     const received = ((state && state.invites && state.invites.received) || [])
         .filter((row) => number(row.state) === 1 && row.inviteCode
-            && (!whitelist.length || whitelist.includes(String(row.uid))));
+            && (!whitelist.length || whitelist.includes(String(row.uid)))
+            && isFastCarInvite(row));
     if (!received.length) {
         skip('no-invite', whitelist.length
             ? '当前没有白名单小号的同游邀请'
-            : '当前没有同游邀请');
+            : '当前没有比熊/护主犬的同游邀请（超过 3 小时 50 分的不接）');
         return false;
     }
     const invite = received[0];
