@@ -287,6 +287,10 @@ describe('自动化决策', () => {
         assert.equal(canTravel({ unlocked: true, state: 2, busy: true }), false);
         assert.equal(canTravel({ unlocked: true, state: 3, resting: true, restRemainingSec: 100 }), false);
         assert.equal(canTravel({ unlocked: true, state: 0, restRemainingSec: 60 }), false);
+        // 休息倒计时走完但 state 仍停在 3（失忆1比熊实测）：已歇够，可出游
+        assert.equal(canTravel({ unlocked: true, state: 3, resting: true, restRemainingSec: 0, restEndTime: 1797084488 }), true);
+        // state=3 且无休息结束时间戳：无法确认歇够，仍不出游
+        assert.equal(canTravel({ unlocked: true, state: 3, resting: true, restRemainingSec: 0 }), false);
         assert.equal(canTravel({ unlocked: true, state: 4, fatigued: true }), false);
         assert.equal(canTravel({ unlocked: true, state: 0, guarding: true }), false);
         assert.equal(canTravel({ unlocked: false, state: 0 }), false);

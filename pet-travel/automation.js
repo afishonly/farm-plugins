@@ -148,26 +148,39 @@ function rankTravelDogs(dogs) {
 }
 
 /**
- * 能出游的狗：已解锁、状态空闲、不在休息倒计时、不疲劳、不在守护。
- * 休息判定同时看 state 与 restRemainingSec：服务端休息结束时间戳是权威值，
- * state 有可能先归 0 而倒计时还没走完（或反过来），两处任一命中都不出游。
+ * 是否还在休息：休息结束时间戳是权威值。实测两种不一致都存在——
+ * state 先归 0 而倒计时还没走完（大号田园犬），以及倒计时走完
+ * （restEndTime 已过、restRemainingSec=0）但 state 仍停在 3 不翻回
+ * （失忆1 比熊 2026-12-12 22:08 歇够后 state 一直是 3，按旧判定
+ * 永远判 no-dog 出不了发）。故：倒计时 >0 必在休息；state=3 且
+ * 没有休息结束时间戳时无法确认歇够，仍按休息；state=3 但结束
+ * 时间戳已过则视为已歇够。
  */
+function isResting(dog) {
+    if (number(dog.restRemainingSec) > 0) return true;
+    if (dog.resting === true || number(dog.state) === 3) {
+        return !(number(dog.restEndTime) > 0);
+    }
+    return false;
+}
+
+/** 能出游的狗：已解锁、状态空闲（或休息已歇够）、不疲劳、不在守护。 */
 function canTravel(dog) {
     if (!dog || dog.unlocked !== true) return false;
     if (dog.busy === true || number(dog.state) === 2) return false;
-    if (dog.resting === true || number(dog.state) === 3 || number(dog.restRemainingSec) > 0) return false;
+    if (isResting(dog)) return false;
     if (dog.fatigued === true || number(dog.state) === 4) return false;
     if (dog.guarding === true) return false;
-    return number(dog.state) === 0;
+    return number(dog.state) === 0 || number(dog.state) === 3;
 }
 
 /** 能看护的狗：除出游狗之外、已解锁且不在旅行/休息/疲劳中的空闲狗。 */
 function canGuard(dog, tripDogId) {
     if (!dog || dog.unlocked !== true || String(dog.id) === String(tripDogId)) return false;
     if (dog.busy === true || number(dog.state) === 2) return false;
-    if (dog.resting === true || number(dog.state) === 3 || number(dog.restRemainingSec) > 0) return false;
+    if (isResting(dog)) return false;
     if (dog.fatigued === true || number(dog.state) === 4) return false;
-    return number(dog.state) === 0;
+    return number(dog.state) === 0 || number(dog.state) === 3;
 }
 
 /** 已解锁的高等级食物优先；库存为 0 时只在允许该货币购买时作为候选。 */
@@ -449,8 +462,16 @@ async function startTrip(automation, deps, initialState, ctx) {
     let state = initialState;
     let didWithdraw = false;
 
+    // 大号规则（用户定）：比熊不旅行。出发狗配护主犬、或接车优先表
+    // 没写比熊时，单人出发也不选比熊（配置被冲掉走单人模式时同样守）。
+    const prefNames = parseDogPref(automation.travel_companion_dog_pref);
+    const excludeBichon = automation.travel_companion_depart_dog === 'guard'
+        || (prefNames.length > 0 && !prefNames.includes(BICHON_NAME));
+    const rank = (dogs) => rankTravelDogs(dogs)
+        .filter((dog) => !(excludeBichon && dog.name === BICHON_NAME));
+
     // 最高加点的狗正在守护时先收回（要的是让高加点狗去旅行，而不是让它一直看家）。
-    let ranked = rankTravelDogs(state && state.dogs);
+    let ranked = rank(state && state.dogs);
     const top = ranked[0];
     if (automation.travel_auto_guard_swap === true && top && top.guarding === true) {
         const result = await run('收回守护中的高加点宠物犬', 'withdraw-guard', () => deps.withdrawTravelDog());
@@ -463,12 +484,12 @@ async function startTrip(automation, deps, initialState, ctx) {
             tlog(`收回后刷新状态失败: ${(error && error.message) || error}，本轮不出发`, 'error', { action: 'refresh' });
             return;
         }
-        ranked = rankTravelDogs(state && state.dogs);
+        ranked = rank(state && state.dogs);
     }
 
     const dog = ranked.find((row) => canTravel(row));
     if (!dog) {
-        const resting = rankTravelDogs(state && state.dogs).filter((row) => row && (row.resting === true || number(row.restRemainingSec) > 0));
+        const resting = rank(state && state.dogs).filter((row) => row && isResting(row));
         skip('no-dog', resting.length
             ? `没有可出游的宠物犬（${resting.map((row) => `${row.name || row.id} 休息剩余 ${Math.ceil(number(row.restRemainingSec) / 60)} 分钟`).join('、')}）`
             : '没有可出游的宠物犬（都在旅行、守护或未解锁）');
@@ -503,7 +524,7 @@ async function startTrip(automation, deps, initialState, ctx) {
             return;
         }
         food = fresh;
-        ranked = rankTravelDogs(state && state.dogs);
+        ranked = rank(state && state.dogs);
         if (!ranked.some((row) => String(row.id) === String(dog.id) && canTravel(row))) {
             skip('dog-state-changed', '购买后宠物犬状态变化，本轮不出发，下一轮重新选狗');
             return;
