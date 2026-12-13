@@ -34,6 +34,9 @@ const {
     beijingHour,
     isTraveling,
     isFastCarInvite,
+    isPendingReceivedInvite,
+    sortReceivedInvites,
+    checkCompanionConfig,
     recordCarSpecies,
     carSpecies,
 } = require('../automation');
@@ -122,8 +125,9 @@ describe('结算待领判定', () => {
     it('cities 非空且 field_1 缺失 = 待领', () => {
         assert.equal(settleIsPending({ settle: { cities: [{ city_id: 4010101 }] } }), true);
     });
-    it('field_1 是 0x65 已领标记 = 不待领', () => {
-        assert.equal(settleIsPending({ settle: { field_1: Buffer.from([0x65]), cities: [{ city_id: 4010101 }] } }), false);
+    it('field_1 是 0x65 也判待领（实测领完后仍 101，标记区分不了领没领）', () => {
+        assert.equal(settleIsPending({ settle: { field_1: Buffer.from([0x65]), cities: [{ city_id: 4010101 }] } }), true);
+        assert.equal(settleIsPending({ settle: { field_1: { 0: 101 }, cities: [{ city_id: 4010101 }] } }), true);
     });
     it('cities 为空 = 不待领；settle 为空 = 不待领', () => {
         assert.equal(settleIsPending({ settle: { cities: [] } }), false);
@@ -186,6 +190,7 @@ function fixtureService(overrides = {}) {
         ],
         getGuardDogId: async () => (overrides.guardDogId !== undefined ? overrides.guardDogId : '90031'),
         getServerTimeSec: () => overrides.nowSec || 1796965000,
+        claimedSettleFile: overrides.claimedSettleFile || '',
         log: () => {},
     });
 }
@@ -198,7 +203,8 @@ describe('服务层状态归一化', () => {
         assert.equal(state.level, 2);
         assert.equal(state.exp, 59);
         assert.equal(state.nextLevelExp, 1000);
-        assert.equal(state.settlePending, true);
+        // 90003 旅行中，settle 是上一趟残留，旅行中不判待领。
+        assert.equal(state.settlePending, false);
         assert.equal(state.trip.traveling, true);
         const dog90003 = state.dogs.find((d) => d.id === '90003');
         const dog90031 = state.dogs.find((d) => d.id === '90031');
@@ -221,16 +227,43 @@ describe('服务层状态归一化', () => {
         assert.equal(toy.count, 2);
     });
 
-    it('结算已领（0x65）时 settlePending 为 false', async () => {
+    it('没旅行+有结算城市（field_1=0x65 也不信）时 settlePending 为 true', async () => {
         const data = fixtureTravelData();
+        data.trip.dog_states = [{ dog_id: 90003, state: 0 }, { dog_id: 90031, state: 0 }];
         data.settle = { field_1: Buffer.from([0x65]), cities: [{ city_id: 4010101, end_time: 1796972728 }] };
         const svc = fixtureService({ travelData: data });
         const state = await svc.getTravelActivity();
-        assert.equal(state.settlePending, false);
+        assert.equal(state.settlePending, true);
+    });
+
+    it('服务端回 1049013 后记账，同一结算单不再判待领', async () => {
+        const data = fixtureTravelData();
+        data.trip.dog_states = [{ dog_id: 90003, state: 0 }, { dog_id: 90031, state: 0 }];
+        const svc = fixtureService({
+            travelData: data,
+            client: {
+                claimSettle: async () => { throw new Error('code=1049013 没有可领取的结算'); },
+            },
+        });
+        assert.equal((await svc.getTravelActivity()).settlePending, true);
+        await assert.rejects(() => svc.claimTravelSettle(), /1049013/);
+        assert.equal((await svc.getTravelActivity()).settlePending, false);
+    });
+
+    it('旧版记账文件（纯数组，含假已领）作废，结算仍判待领', async () => {
+        const fs = require('node:fs');
+        const os = require('node:os');
+        const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pet-travel-')), 'claimed.json');
+        fs.writeFileSync(file, JSON.stringify(['4010101:1796972728']));
+        const data = fixtureTravelData();
+        data.trip.dog_states = [{ dog_id: 90003, state: 0 }, { dog_id: 90031, state: 0 }];
+        const svc = fixtureService({ travelData: data, claimedSettleFile: file });
+        assert.equal((await svc.getTravelActivity()).settlePending, true);
     });
 
     it('结算领过后回包丢已领标记，同一结算单不再判待领', async () => {
         let data = fixtureTravelData();
+        data.trip.dog_states = [{ dog_id: 90003, state: 0 }, { dog_id: 90031, state: 0 }];
         const svc = fixtureService({
             client: {
                 getTravelInfo: async () => ({ data }),
@@ -243,6 +276,7 @@ describe('服务层状态归一化', () => {
         assert.equal((await svc.getTravelActivity()).settlePending, false);
         // 新一趟结算单（到达时刻不同）仍判待领。
         data = fixtureTravelData();
+        data.trip.dog_states = [{ dog_id: 90003, state: 0 }, { dog_id: 90031, state: 0 }];
         data.settle = { cities: [{ city_id: 4010101, end_time: 1796972728 + 14400 }] };
         assert.equal((await svc.getTravelActivity()).settlePending, true);
     });
@@ -526,6 +560,38 @@ describe('同游联动', () => {
         assert.deepEqual(calls.find((c) => Array.isArray(c) && c[0] === 'invite'), ['invite', '1006806548']);
     });
 
+    it('邀请方：settlePending 判 false 但行囊被结算卡住时，兜底领结算再出发', async () => {
+        const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+        let placeAttempts = 0;
+        let settleClaims = 0;
+        deps.placeTravelItem = async (input) => {
+            placeAttempts++;
+            if (placeAttempts === 1) throw new Error('code=1049003 当前不能调整行囊');
+            calls.push(['place', input]);
+            return { ok: true };
+        };
+        deps.claimTravelSettle = async () => { settleClaims++; return { ok: true }; };
+        const summary = await runTravelAutomation(
+            { ...inviterAuto, travel_auto_claim_settle: true }, deps);
+        assert.equal(settleClaims, 1);
+        assert.equal(placeAttempts, 2);
+        assert.equal(summary.settle, 1);
+        assert.equal(summary.trip, 1);
+        assert.equal(summary.invited, 1);
+        assert.equal(summary.errors, 0);
+    });
+
+    it('邀请方：自动领结算开关关着时行囊被卡不兜底领取', async () => {
+        const { deps } = mockCompanionDeps(baseState(), NOW_15);
+        let settleClaims = 0;
+        deps.placeTravelItem = async () => { throw new Error('code=1049003 当前不能调整行囊'); };
+        deps.claimTravelSettle = async () => { settleClaims++; return { ok: true }; };
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(settleClaims, 0);
+        assert.equal(summary.trip, 0);
+        assert.equal(summary.errors, 1);
+    });
+
     it('邀请方：食物库存为 0 时自动购买再出发邀请', async () => {
         const state = baseState();
         state.foods = state.foods.map((f) => ({ ...f, owned: 0 }));
@@ -694,6 +760,86 @@ describe('同游联动', () => {
         assert.equal(summary.companion, 1);
         const place = fast.calls.find((c) => Array.isArray(c) && c[0] === 'place');
         assert.equal(place[1].dogId, '90011');
+    });
+
+    it('蹭车方：received 邀请 state=4（2026-12-13 实测）也接车', async () => {
+        assert.equal(isPendingReceivedInvite({ state: 1 }), true);
+        assert.equal(isPendingReceivedInvite({ state: 4 }), true);
+        assert.equal(isPendingReceivedInvite({ state: 3 }), false);
+        const state = baseState({
+            invites: { sent: [], received: [{ state: 4, uid: '111', nickname: '属于', durationSec: 13248, inviteCode: 'code-4' }] },
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
+        assert.equal(summary.companion, 1);
+        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].companionUid, '111');
+        assert.equal(place[1].inviteCode, 'code-4');
+    });
+
+    it('蹭车方：被过滤的邀请打日志带 state/uid/durationSec', async () => {
+        const logs = [];
+        const state = baseState({
+            invites: { sent: [], received: [{ state: 3, uid: '111', nickname: '小号1', durationSec: 13248, inviteCode: 'code-3' }] },
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        deps.log = (tag, msg) => logs.push(msg);
+        const summary = await runTravelAutomation(riderAuto, deps);
+        assert.equal(summary.companion, 0);
+        assert.equal(calls.filter((c) => Array.isArray(c) && c[0] === 'place').length, 0);
+        assert.ok(logs.some((msg) => msg.includes('被过滤') && msg.includes('uid=111')
+            && msg.includes('state=3') && msg.includes('durationSec=13248')));
+    });
+
+    it('接车排序：优先窗口最紧的邀请，无时间字段保持服务端顺序', async () => {
+        const sorted = sortReceivedInvites([
+            { uid: 'a', beginTime: 2000 },
+            { uid: 'b', beginTime: 1000 },
+            { uid: 'c' },
+        ]);
+        assert.deepEqual(sorted.map((row) => row.uid), ['b', 'a', 'c']);
+        assert.deepEqual(sortReceivedInvites([{ uid: 'x' }, { uid: 'y' }]).map((row) => row.uid), ['x', 'y']);
+        // 集成：两张白名单邀请，先出发（窗口更紧）的排在后面也要先上。
+        const state = baseState({
+            invites: {
+                sent: [],
+                received: [
+                    { state: 4, uid: '222', nickname: '晚出发', durationSec: 13248, inviteCode: 'late', beginTime: NOW_15 - 600 },
+                    { state: 4, uid: '111', nickname: '早出发', durationSec: 13248, inviteCode: 'early', beginTime: NOW_15 - 3000 },
+                ],
+            },
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
+        assert.equal(summary.companion, 1);
+        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].companionUid, '111');
+        assert.equal(place[1].inviteCode, 'early');
+    });
+
+    it('配置自检：role 被冲成 none 但其他同游键还有值时告警', async () => {
+        assert.deepEqual(checkCompanionConfig({}), []);
+        assert.deepEqual(checkCompanionConfig(riderAuto), []);
+        assert.deepEqual(checkCompanionConfig(inviterAuto), []);
+        const warnings = checkCompanionConfig({
+            travel_companion_role: 'none',
+            travel_companion_target_uid: '987654321',
+            travel_companion_depart_dog: 'bichon',
+        });
+        assert.equal(warnings.length, 1);
+        assert.ok(warnings[0].includes('配置可能被冲'));
+        assert.equal(checkCompanionConfig({ travel_companion_role: 'inviter' }).length, 1);
+        // 集成：告警进日志（唯一 uid 避开按天去重）。
+        const logs = [];
+        const { deps } = mockCompanionDeps(baseState(), NOW_15);
+        deps.log = (tag, msg) => logs.push(msg);
+        await runTravelAutomation({
+            travel_auto_enabled: true,
+            travel_auto_claim_letter: true,
+            travel_companion_role: 'none',
+            travel_companion_target_uid: '987654322',
+        }, deps);
+        assert.ok(logs.some((msg) => msg.includes('配置可能被冲')));
     });
 
     it('凑犬种：优先选车上没有的种类，都有了随便带', () => {

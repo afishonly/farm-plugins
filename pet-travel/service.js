@@ -18,7 +18,10 @@ const ACTIVITY_GROUP_ID = 2026122500;
 // 活动窗口（与 plugin.json 的 window 一致）：2026-12-11 17:00 至 2027-01-09 23:59。
 const ACTIVITY_BEGIN = 1796954400;
 const ACTIVITY_END = 1799510399;
-const INVITE_WINDOW_SEC = 30 * 60;
+// 同游上车窗口：出发后 1 小时内可上车（2026-12-13 用户实测：小号比熊
+// 整段约 3h40，剩约 2h41 前仍可接受邀请）。单张邀请本身 30 分钟过期
+// （SendInvite expire_minutes=30），窗口内可补发，故补发截止按 1 小时算。
+const INVITE_WINDOW_SEC = 60 * 60;
 // 好友邀请状态：1=可邀请 / 3=好友旅行中 / 6=已同行（抓包实测）。
 const FRIEND_STATE = { INVITABLE: 1, TRAVELING: 3, COMPANION: 6 };
 // 战令 Operate selector：75=解锁进阶（360 钻石）、76=领取档位（一次领全部可领档）。
@@ -41,18 +44,22 @@ function loadCatalog() {
     return require(path.join(__dirname, 'data', 'travel-2026122501.json'));
 }
 
-// 游历结算待领 = 结算单 cities 非空且 field_1 缺 0x65 已领标记。
-// 别用 status 判：status 是行程序号（第 1 次=1、领完=0、第 2 次=2）。
+// 游历结算待领 = 结算单 cities 非空（且这张单没真领过，见 settlePendingNow）。
+// 不能用 settle.field_1 首字节 0x65 判已领：2026-12-12/13 实测领完结算后
+// field_1 仍是 101（0x65）、cities 也还在，标记区分不了领没领；旧逻辑据此
+// 判「不待领」还把结算单记账落盘，造成永久假阴性（失忆1 等 5 个号被未领
+// 结算卡行囊 1049003）。也别用 status 判：status 是行程序号。
 function settleIsPending(data) {
     const settle = data && data.settle;
     if (!settle) return false;
-    const cities = settle.cities || [];
-    if (!cities.length) return false;
-    const marker = settle.field_1;
-    if (!marker) return true;
-    if (Buffer.isBuffer(marker)) return marker.length === 0 || marker[0] !== 0x65;
-    if (Array.isArray(marker)) return marker.length === 0 || marker[0] !== 0x65;
-    return true;
+    return (settle.cities || []).length > 0;
+}
+
+// 是否有狗在旅行中（dog_states state=2，与 tripDto 同口径）。旅行中 settle
+// 可能是上一趟残留，此时不判待领、不发 ClaimSettle。
+function isTravelingData(data) {
+    const trip = (data && data.trip) || {};
+    return (trip.dog_states || []).some((slot) => num(slot.state) === 2);
 }
 
 // 结算单特征键：城市 + 到达时刻。领过后记下，后续回包丢已领标记也不会重复判待领。
@@ -76,7 +83,12 @@ function createTravelService(deps = {}) {
     const claimedSettleFile = deps.claimedSettleFile || '';
     if (claimedSettleFile) {
         try {
-            for (const key of JSON.parse(fs.readFileSync(claimedSettleFile, 'utf8'))) {
+            const saved = JSON.parse(fs.readFileSync(claimedSettleFile, 'utf8'));
+            // 只认 v2 格式（只在真领成功/1049013 时写入）。旧版纯数组里混着
+            // 「判不待领就记账」的假已领记录，无法与真已领区分，整体作废：
+            // 最多多发一次 ClaimSettle，服务端回 1049013 后按 v2 重新记账。
+            const keys = saved && saved.v === 2 && Array.isArray(saved.keys) ? saved.keys : [];
+            for (const key of keys) {
                 if (key) claimedSettleKeys.add(String(key));
             }
         } catch { /* 无记账文件时从空开始 */ }
@@ -87,17 +99,15 @@ function createTravelService(deps = {}) {
         if (!claimedSettleFile) return;
         try {
             fs.mkdirSync(path.dirname(claimedSettleFile), { recursive: true });
-            fs.writeFileSync(claimedSettleFile, JSON.stringify([...claimedSettleKeys]));
+            fs.writeFileSync(claimedSettleFile, JSON.stringify({ v: 2, keys: [...claimedSettleKeys] }));
         } catch { /* 落盘失败不阻塞领取，内存记账仍生效 */ }
     }
     let lastSettleKey = '';
     function settlePendingNow(data) {
         const key = settleKey(data);
         if (key) lastSettleKey = key;
-        if (!settleIsPending(data)) {
-            if (key) rememberClaimedSettle(key);
-            return false;
-        }
+        if (isTravelingData(data)) return false;
+        if (!settleIsPending(data)) return false;
         if (key && claimedSettleKeys.has(key)) return false;
         return true;
     }
@@ -292,6 +302,11 @@ function createTravelService(deps = {}) {
                 durationSec: num(row.duration_sec),
                 durationMin: num(row.duration_min),
                 inviteCode: String(row.invite_code || ''),
+                // 实测回包没有时间字段（只有 duration_sec 整段时长）；若服务端
+                // 以后下发出发/过期时刻，透传给自动化按上车窗口紧迫度排序。
+                beginTime: num(row.begin_time ?? row.invited_at ?? row.created_at),
+                endTime: num(row.end_time),
+                expireTime: num(row.expire_time ?? row.deadline),
             }));
         } catch { /* 同上 */ }
         return out;

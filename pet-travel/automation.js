@@ -63,6 +63,50 @@ function companionRole(automation) {
     return role === 'inviter' || role === 'rider' || role === 'both' ? role : 'none';
 }
 
+const COMPANION_CONFIG_KEYS = [
+    'travel_companion_role',
+    'travel_companion_target_uid',
+    'travel_companion_whitelist',
+    'travel_companion_depart_dog',
+    'travel_companion_depart_first',
+    'travel_companion_dog_pref',
+];
+
+/**
+ * 配置自检：宿主 store.js 若缺双角色键，保存/归一化会把 role 冲成 none、
+ * 小号走单人出发不邀请（2026-12-12 两次实证）。role 为 none/缺失/非法但
+ * 其他同游键还有值，基本就是配置被冲，告警出来而不是静默单人跑。
+ * 返回告警文案数组（空 = 正常），纯函数便于单测。
+ */
+function checkCompanionConfig(automation) {
+    const warnings = [];
+    if (!automation || typeof automation !== 'object') return warnings;
+    const role = companionRole(automation);
+    const hasValue = (key) => {
+        const value = automation[key];
+        return value === true || (typeof value === 'string' && value.trim() !== '');
+    };
+    if (role === 'none') {
+        const leftovers = COMPANION_CONFIG_KEYS.slice(1).filter(hasValue);
+        if (leftovers.length) {
+            warnings.push(`同游配置可能被冲：travel_companion_role=${JSON.stringify(automation.travel_companion_role ?? null)}`
+                + ` 但 ${leftovers.join('、')} 还有值，本轮不会按同游角色跑，请核对宿主 store.js 双角色键`);
+        }
+        return warnings;
+    }
+    if ((role === 'inviter' || role === 'both') && !hasValue('travel_companion_target_uid')) {
+        warnings.push(`同游配置不完整：role=${role} 但 travel_companion_target_uid 为空，出发后邀请不到人`);
+    }
+    const departDog = automation.travel_companion_depart_dog;
+    if (departDog != null && departDog !== '' && departDog !== 'guard' && departDog !== 'bichon') {
+        warnings.push(`同游配置异常：travel_companion_depart_dog=${JSON.stringify(departDog)} 不是 guard/bichon`);
+    }
+    return warnings;
+}
+
+// 配置告警按天去重（进程内）：10 分钟一轮不刷屏，配置修好前每天提醒一次。
+const configWarnLogged = new Set();
+
 /**
  * 收到的邀请不带邀请人狗种，只能按整段行程时长推断：4h 食物下
  * 比熊/护主犬（speed 500）整段约 2h58m，柯基（200）约 3h20m 起。
@@ -72,6 +116,37 @@ const FAST_CAR_MAX_DURATION_SEC = 3 * 3600 + 50 * 60;
 function isFastCarInvite(invite) {
     const duration = number(invite && invite.durationSec);
     return duration > 0 && duration <= FAST_CAR_MAX_DURATION_SEC;
+}
+
+/**
+ * 收到的邀请待处理状态：抓包实测 state=1，2026-12-13 大号实测收到小号
+ * 邀请 state=4（属于邀大号，durationSec=13248），旧逻辑只认 1 把它过滤了、
+ * 大号没上车。两个都认；其他 state（已处理/过期/已同行等，语义未实测）
+ * 不接，但打日志带 state/uid/durationSec，方便以后对号入座。
+ */
+const RECEIVED_INVITE_PENDING_STATES = [1, 4];
+function isPendingReceivedInvite(invite) {
+    return RECEIVED_INVITE_PENDING_STATES.includes(number(invite && invite.state));
+}
+
+/**
+ * 接车排序：上车窗口是出发后 1 小时，优先上窗口最紧（最早出发/最早过期）
+ * 的车。实测邀请不带时间字段，此时保持服务端顺序（稳定排序不打乱）。
+ */
+function sortReceivedInvites(invites) {
+    const urgency = (row) => {
+        const expire = number(row && (row.expireTime ?? row.deadline));
+        if (expire > 0) return expire;
+        const begin = number(row && (row.beginTime ?? row.invitedAt ?? row.createdAt));
+        if (begin > 0) return begin + 60 * 60;
+        const remaining = number(row && row.remainingSec);
+        if (remaining > 0) return remaining;
+        return Number.POSITIVE_INFINITY;
+    };
+    return (Array.isArray(invites) ? invites : [])
+        .map((row, index) => ({ row, index, key: urgency(row) }))
+        .sort((a, b) => (a.key - b.key) || (a.index - b.index))
+        .map((entry) => entry.row);
 }
 
 /**
@@ -308,6 +383,13 @@ async function runTravelAutomation(automation, deps) {
         }
     };
 
+    for (const warning of checkCompanionConfig(automation)) {
+        const dedupeKey = `${todayKey()}:${warning}`;
+        if (configWarnLogged.has(dedupeKey)) continue;
+        configWarnLogged.add(dedupeKey);
+        tlog(warning, 'error', { action: 'companion-config-check' });
+    }
+
     if (!isTravelAutomationEnabled(automation)) {
         skip('disabled', '宠物旅行自动化开关未开启，跳过本轮');
         return { ...summary, skipped: true, reason: 'disabled' };
@@ -351,16 +433,18 @@ async function runTravelAutomation(automation, deps) {
         }
     }
 
-    // 2) 领游历结算：服务端按结算单算出 settlePending。
-    //    本次旅行还在路上时 settle 是空的，绝不会误发 ClaimSettle。
+    // 2) 领游历结算：服务层按结算单算出 settlePending（没旅行+有城市+没真领过）。
+    //    旅行中 settle 可能是上一趟残留，服务层已判不待领，这里再挡一层。
     if (automation.travel_auto_claim_settle === true) {
-        if ((state && state.settlePending) === true || (state && state.trip && state.trip.settlePending) === true) {
+        if (isTraveling(state)) {
+            skip('settle-traveling', '旅行中不领结算（结算单可能是上一趟残留）');
+        } else if ((state && state.settlePending) === true || (state && state.trip && state.trip.settlePending) === true) {
             let result = null;
             try {
                 result = await claimTravelSettle();
             } catch (error) {
                 const message = String((error && error.message) || error);
-                if (/没有可领取|无可领取|没有.*结算/.test(message)) {
+                if (/1049013|没有可领取|无可领取|没有.*结算/.test(message)) {
                     // 状态里 settlePending 是旧标记，服务端明确说没结算：
                     // 清掉本地标记并刷新，刷新后仍标待领也以服务端领取结果为准，不卡死出发。
                     tlog('服务端确认没有可领取的结算，清除旧的待结算标记', 'skip', { action: 'claim-settle-none' });
@@ -532,7 +616,7 @@ async function startTrip(automation, deps, initialState, ctx) {
     }
 
     const toy = pickTravelToy(state);
-    const trip = await run('自动出发', 'place-item', () => deps.placeTravelItem({
+    const trip = await run('自动出发', 'place-item', () => placeWithSettleFallback(automation, deps, ctx, {
         foodId: food.id,
         // 玩具没库存就不带：服务层会把空 toyId 变成省略的 toy 子消息。
         toyId: toy ? toy.id : '',
@@ -569,6 +653,34 @@ async function startTrip(automation, deps, initialState, ctx) {
 function isSettlePending(state) {
     return (state && state.settlePending) === true
         || (state && state.trip && state.trip.settlePending) === true;
+}
+
+/**
+ * 出发兜底：settlePending 判 false 但服务端其实有未领结算时，派狗会报
+ * 1049003「当前不能调整行囊」（2026-12-12 失忆1 实证，手动领结算后才出发）。
+ * 只在这个明确报错、且自动领结算开关开着时领一次结算再重试出发一次；
+ * 领不到或开关关着就把原报错抛回去，不多发写请求。
+ */
+async function placeWithSettleFallback(automation, deps, ctx, input) {
+    try {
+        return await deps.placeTravelItem(input);
+    } catch (error) {
+        const message = String((error && error.message) || error);
+        if (!/1049003|不能调整行囊/.test(message)
+            || automation.travel_auto_claim_settle !== true
+            || typeof deps.claimTravelSettle !== 'function') {
+            throw error;
+        }
+        ctx.tlog('出发被未领结算卡住（行囊不可调整），兜底领取结算后重试出发', 'skip', { action: 'claim-settle-fallback' });
+        try {
+            await deps.claimTravelSettle();
+        } catch {
+            throw error;
+        }
+        ctx.summary.settle++;
+        await ctx.pause(STEP_SPACER_MS);
+        return deps.placeTravelItem(input);
+    }
 }
 
 /** 选食物，缺货时按货币开关买 1 份并重读确认。成功返回 {food, state}，失败返回 null。 */
@@ -738,7 +850,7 @@ async function runInviter(automation, deps, initialState, ctx) {
     }
 
     const toy = pickTravelToy(state);
-    const trip = await run(`${departDogName}自动出发`, 'place-item', () => deps.placeTravelItem({
+    const trip = await run(`${departDogName}自动出发`, 'place-item', () => placeWithSettleFallback(automation, deps, ctx, {
         foodId: acquired.food.id,
         toyId: toy ? toy.id : '',
         dogId: departDog.id,
@@ -769,11 +881,22 @@ async function runInviter(automation, deps, initialState, ctx) {
 async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, hour) {
     const { summary, tlog, skip, run } = ctx;
     // 白名单为空 = 谁的车都接，但只接比熊/护主犬的车：邀请不带狗种，
-    // 按整段时长判断，超过 3h50m 的不接。
-    const received = ((state && state.invites && state.invites.received) || [])
-        .filter((row) => number(row.state) === 1 && row.inviteCode
-            && (!whitelist.length || whitelist.includes(String(row.uid)))
-            && isFastCarInvite(row));
+    // 按整段时长判断，超过 3h50m 的不接。待处理状态认实测的 1 和 4。
+    const allReceived = (state && state.invites && state.invites.received) || [];
+    const rejectReason = (row) => {
+        if (!isPendingReceivedInvite(row)) return `state=${number(row.state)} 非待处理`;
+        if (!row.inviteCode) return '无邀请码';
+        if (whitelist.length && !whitelist.includes(String(row.uid))) return '不在白名单';
+        if (!isFastCarInvite(row)) return `整段 ${number(row.durationSec)}s 超过 3 小时 50 分`;
+        return '';
+    };
+    const received = sortReceivedInvites(allReceived.filter((row) => !rejectReason(row)));
+    const filtered = allReceived.filter((row) => rejectReason(row));
+    if (filtered.length) {
+        skip('invite-filtered', '有同游邀请被过滤：'
+            + filtered.map((row) => `uid=${row.uid} state=${number(row.state)} durationSec=${number(row.durationSec)}（${rejectReason(row)}）`).join('；'),
+        { filtered: filtered.map((row) => ({ uid: String(row.uid), state: number(row.state), durationSec: number(row.durationSec) })) });
+    }
     if (!received.length) {
         skip('no-invite', whitelist.length
             ? '当前没有白名单小号的同游邀请'
@@ -798,7 +921,7 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
         return false;
     }
     const toy = pickTravelToy(acquired.state);
-    const trip = await run('蹭车出发', 'companion-place', () => deps.placeTravelItem({
+    const trip = await run('蹭车出发', 'companion-place', () => placeWithSettleFallback(automation, deps, ctx, {
         foodId: acquired.food.id,
         toyId: toy ? toy.id : '',
         dogId: dog.id,
@@ -1138,6 +1261,9 @@ module.exports = {
     runRider,
     runBoth,
     isFastCarInvite,
+    isPendingReceivedInvite,
+    sortReceivedInvites,
+    checkCompanionConfig,
     parseDogPref,
     recordCarSpecies,
     carSpecies,
