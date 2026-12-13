@@ -852,17 +852,23 @@ async function runInviter(automation, deps, initialState, ctx) {
         return false;
     }
 
-    if (deps.seamless && typeof deps.seamless.read === 'function') {
+    // 无缝排班：只留有比熊的小号 2 个；比熊现在歇够、或到发车点
+    // （大号结束前 55 分钟）能歇够的，才占名额留车。
+    if (departDogName === BICHON_NAME && deps.seamless && typeof deps.seamless.read === 'function') {
         try {
+            const dog = findDogByName(state, BICHON_NAME);
             const rider = deps.seamless.read();
             const departAt = seamlessDepartAt(rider, ctx.serverTimeSec());
-            if (departAt > 0) {
-                const mine = deps.seamless.claim(number(rider.riderEnd), String(deps.accountId || ''));
-                if (mine) {
-                    const waitSec = departAt - ctx.serverTimeSec();
-                    if (typeof deps.scheduleTravelTick === 'function') deps.scheduleTravelTick(waitSec * 1000, 'seamless-depart');
-                    skip('seamless-hold', `无缝排班：留车等大号结束前 55 分钟发车（约 ${Math.ceil(waitSec / 60)} 分钟后）`);
-                    return false;
+            if (dog && departAt > 0) {
+                const waitSec = departAt - ctx.serverTimeSec();
+                const restSec = number(dog.restRemainingSec);
+                if (canTravel(dog) || (restSec > 0 && restSec <= waitSec)) {
+                    const mine = deps.seamless.claim(number(rider.riderEnd), String(deps.accountId || ''));
+                    if (mine) {
+                        if (typeof deps.scheduleTravelTick === 'function') deps.scheduleTravelTick(waitSec * 1000, 'seamless-depart');
+                        skip('seamless-hold', `无缝排班：留车等大号结束前 55 分钟发车（约 ${Math.ceil(waitSec / 60)} 分钟后，比熊${restSec > 0 ? `休息剩 ${Math.ceil(restSec / 60)} 分钟` : '已歇够'}）`);
+                        return false;
+                    }
                 }
             }
         } catch { /* 排班文件异常不卡出发 */ }
