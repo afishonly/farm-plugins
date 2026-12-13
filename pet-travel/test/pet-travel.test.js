@@ -519,6 +519,7 @@ describe('同游联动', () => {
             deployTravelDog: async (dogId) => { calls.push(['deploy', dogId]); return { ok: true }; },
             sendTravelInvite: async (uid) => { calls.push(['invite', uid]); return { ok: true, expireMinutes: 30 }; },
             getServerTimeSec: () => nowSec,
+            scheduleTravelTick: (ms, label) => { calls.push(['schedule', ms, label]); },
             log: () => {},
             sleep: async () => {},
         };
@@ -548,6 +549,24 @@ describe('同游联动', () => {
         assert.equal(companionRole({ travel_companion_role: 'rider' }), 'rider');
         assert.equal(companionRole({ travel_companion_role: 'x' }), 'none');
         assert.equal(isTravelAutomationEnabled({ travel_auto_enabled: true, travel_companion_role: 'inviter' }), true);
+    });
+
+    it('无缝排班：大号在路上时留车等结束前55分钟，名额满照常发', async () => {
+        const riderEnd = NOW_15 + 70 * 60;
+        const store = { claims: [],
+            read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
+            claim: (end, id) => { if (store.claims.includes(id)) return true; if (store.claims.length >= 3) return false; store.claims.push(id); return true; } };
+        for (const id of ['a','b','c']) {
+            const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+            deps.seamless = store; deps.accountId = id;
+            const summary = await runTravelAutomation(inviterAuto, deps);
+            assert.equal(summary.trip, 0);
+            assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'schedule'));
+        }
+        const { deps } = mockCompanionDeps(baseState(), NOW_15);
+        deps.seamless = store; deps.accountId = 'd';
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 1);
     });
 
     it('邀请方：比熊空闲出发后邀请大号', async () => {

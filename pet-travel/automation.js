@@ -130,6 +130,16 @@ const RECEIVED_INVITE_PENDING_STATES = [1, 3, 4];
 // 按发车 elapsed 算，不按倒计时（各种 buff 会缩进旅行时间，倒计时不准）。
 // field6 = 邀请已等待秒数 ≈ 发车后秒数。
 const BOARD_AFTER_DEPART_SEC = 55 * 60;
+const SEAMLESS_SLOTS = 3;
+const SEAMLESS_MAX_WAIT_SEC = 75 * 60;
+const SEAMLESS_STALE_SEC = 20 * 60;
+function seamlessDepartAt(rider, nowSec) {
+    if (!rider || number(rider.riderEnd) <= nowSec) return 0;
+    if (nowSec - number(rider.updatedAt) > SEAMLESS_STALE_SEC) return 0;
+    const at = number(rider.riderEnd) - BOARD_AFTER_DEPART_SEC;
+    if (at <= nowSec || at - nowSec > SEAMLESS_MAX_WAIT_SEC) return 0;
+    return at;
+}
 const BOARD_MAX_REMAINING_SEC = 2 * 3600 + 45 * 60;
 function inviteRemainingSec(invite) {
     const duration = number(invite && invite.durationSec);
@@ -833,6 +843,21 @@ async function runInviter(automation, deps, initialState, ctx) {
         return false;
     }
 
+    if (deps.seamless && typeof deps.seamless.read === 'function') {
+        try {
+            const rider = deps.seamless.read();
+            const departAt = seamlessDepartAt(rider, ctx.serverTimeSec());
+            if (departAt > 0) {
+                const mine = deps.seamless.claim(number(rider.riderEnd), String(deps.accountId || ''));
+                if (mine) {
+                    const waitSec = departAt - ctx.serverTimeSec();
+                    if (typeof deps.scheduleTravelTick === 'function') deps.scheduleTravelTick(waitSec * 1000, 'seamless-depart');
+                    skip('seamless-hold', `无缝排班：留车等大号结束前 55 分钟发车（约 ${Math.ceil(waitSec / 60)} 分钟后）`);
+                    return false;
+                }
+            }
+        } catch { /* 排班文件异常不卡出发 */ }
+    }
     let departDog = findDogByName(state, departDogName);
     if (!departDog) {
         skip('no-depart-dog', `没有已解锁的${departDogName}，邀请方无法出发`);
@@ -1020,6 +1045,12 @@ async function runBoth(automation, deps, initialState, ctx) {
     let state = initialState;
     const whitelist = parseUidList(automation.travel_companion_whitelist);
     const hour = beijingHour(ctx.serverTimeSec());
+    if (deps.seamless && typeof deps.seamless.writeRider === 'function') {
+        try {
+            const end = isTraveling(state) ? number(state && state.trip && state.trip.endTime) : 0;
+            deps.seamless.writeRider(end, ctx.serverTimeSec());
+        } catch { /* 写排班状态失败不阻塞接车 */ }
+    }
 
     if (isTraveling(state)) {
         await runInviter(automation, deps, state, ctx);
@@ -1151,6 +1182,35 @@ function buildTravelService(ctx) {
     });
 }
 
+function buildSeamlessStore(ctx) {
+    const runtimePaths = safeRequire('../../src/config/runtime-paths');
+    const file = runtimePaths && typeof runtimePaths.getDataFile === 'function'
+        ? runtimePaths.getDataFile('pet-travel-rider-state.json') : '';
+    if (!file) return null;
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+    const write = (obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj)); };
+    return {
+        read,
+        writeRider(riderEnd, nowSec) {
+            const cur = read() || {};
+            const keepClaims = number(cur.riderEnd) === riderEnd && Array.isArray(cur.claims) ? cur.claims : [];
+            write({ riderEnd, updatedAt: nowSec, claims: keepClaims });
+        },
+        claim(riderEnd, accountId) {
+            const cur = read() || {};
+            if (number(cur.riderEnd) !== riderEnd) return false;
+            const claims = Array.isArray(cur.claims) ? cur.claims.map(String) : [];
+            if (claims.includes(accountId)) return true;
+            if (claims.length >= SEAMLESS_SLOTS) return false;
+            claims.push(accountId);
+            write({ ...cur, claims });
+            return true;
+        },
+    };
+}
+
 function createTravelAutomation(ctx) {
     let service = null;
     let timerStarted = false;
@@ -1194,6 +1254,8 @@ function createTravelAutomation(ctx) {
             withdrawTravelDog: () => svc.withdrawTravelDog(),
             deployTravelDog: (dogId) => svc.deployTravelDog(dogId),
             sendTravelInvite: (uid) => svc.sendTravelInvite(uid),
+            accountId: ctx && typeof ctx.accountId === 'function' ? String(ctx.accountId() || '') : '',
+            seamless: buildSeamlessStore(ctx),
             scheduleTravelTick: (delayMs, label) => {
                 if (ctx.scheduler && typeof ctx.scheduler.setTimeoutTask === 'function') {
                     ctx.scheduler.setTimeoutTask(`travel_${label || 'once'}`, Math.max(1000, delayMs), () => {
