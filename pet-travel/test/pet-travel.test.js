@@ -39,6 +39,7 @@ const {
     isPendingReceivedInvite,
     sortReceivedInvites,
     checkCompanionConfig,
+    resolveDepartDogName,
     recordCarSpecies,
     carSpecies,
 } = require('../automation');
@@ -962,6 +963,23 @@ describe('同游联动', () => {
             travel_companion_target_uid: '987654322',
         }, deps);
         assert.ok(logs.some((msg) => msg.includes('配置可能被冲')));
+    });
+
+    it('发车犬种扩展：任意标识/狗名可发车，非比熊不参与留车', async () => {
+        assert.equal(resolveDepartDogName(''), '比熊犬');
+        assert.equal(resolveDepartDogName('guard'), '护主犬');
+        assert.equal(resolveDepartDogName('shepherd'), '牧羊犬');
+        assert.equal(resolveDepartDogName('spot'), '斑点狗');
+        assert.equal(resolveDepartDogName('柯基'), '柯基');
+        assert.deepEqual(checkCompanionConfig({ ...inviterAuto, travel_companion_depart_dog: 'shepherd' }), []);
+        // 牧羊犬发车：即使排班文件说大号在路上，也不 hold。
+        const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+        deps.seamless = { read: () => ({ riderEnd: NOW_15 + 70 * 60, updatedAt: NOW_15, claims: [] }),
+            claim: () => { throw new Error('非比熊不应 claim 名额'); } };
+        const summary = await runTravelAutomation({ ...inviterAuto, travel_companion_depart_dog: 'shepherd' }, deps);
+        assert.equal(summary.trip, 1);
+        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90002');
     });
 
     it('凑犬种：优先选车上没有的种类，都有了随便带', () => {

@@ -354,7 +354,11 @@ function mount(el) {
       html += `<div class="pt-field"><label>邀请目标 uid</label><input data-companion="targetUid" placeholder="多个 uid 逗号分隔（好友列表里有）" value="${esc(companionConfig.targetUid)}"></div>`;
       html += '<div class="pt-field"><label>出发派哪只狗</label><select data-companion="departDog">';
       html += `<option value="" ${!companionConfig.departDog ? 'selected' : ''}>比熊犬（小号默认）</option>`;
-      html += `<option value="guard" ${companionConfig.departDog === 'guard' ? 'selected' : ''}>护主犬（大号，20 点后不出发）</option>`;
+      html += `<option value="guard" ${companionConfig.departDog === 'guard' ? 'selected' : ''}>护主犬（大号）</option>`;
+      html += `<option value="shepherd" ${companionConfig.departDog === 'shepherd' ? 'selected' : ''}>牧羊犬</option>`;
+      html += `<option value="spot" ${companionConfig.departDog === 'spot' ? 'selected' : ''}>斑点狗</option>`;
+      html += `<option value="corgi" ${companionConfig.departDog === 'corgi' ? 'selected' : ''}>柯基</option>`;
+      html += `<option value="rural" ${companionConfig.departDog === 'rural' ? 'selected' : ''}>田园犬</option>`;
       html += '</select></div>';
     }
     if (role === 'rider' || role === 'both') {

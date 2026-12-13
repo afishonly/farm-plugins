@@ -56,6 +56,24 @@ const TRAVEL_AUTOMATION_KEYS = [
  */
 const BICHON_NAME = '比熊犬';
 const GUARD_DOG_NAME = '护主犬';
+// 发车犬种：标识或中文狗名都认（与 dog_pref 的中文命名一致）。
+// 空 = 比熊（小号默认）；guard = 护主犬（大号）；其余犬种自由活动发车，
+// 不参与无缝排班留车（留车只对比熊发车生效）。
+const DEPART_DOG_ALIASES = {
+    guard: GUARD_DOG_NAME,
+    bichon: BICHON_NAME,
+    shepherd: '牧羊犬',
+    spot: '斑点狗',
+    spotted: '斑点狗',
+    corgi: '柯基',
+    rural: '田园犬',
+    native: '田园犬',
+};
+function resolveDepartDogName(value) {
+    const raw = String(value == null ? '' : value).trim();
+    if (!raw) return BICHON_NAME;
+    return DEPART_DOG_ALIASES[raw.toLowerCase()] || raw;
+}
 const GUARD_LOCK_HOUR = 20;
 
 function companionRole(automation) {
@@ -98,8 +116,8 @@ function checkCompanionConfig(automation) {
         warnings.push(`同游配置不完整：role=${role} 但 travel_companion_target_uid 为空，出发后邀请不到人`);
     }
     const departDog = automation.travel_companion_depart_dog;
-    if (departDog != null && departDog !== '' && departDog !== 'guard' && departDog !== 'bichon') {
-        warnings.push(`同游配置异常：travel_companion_depart_dog=${JSON.stringify(departDog)} 不是 guard/bichon`);
+    if (departDog != null && typeof departDog !== 'string') {
+        warnings.push(`同游配置异常：travel_companion_depart_dog=${JSON.stringify(departDog)} 应为犬种标识或狗名`);
     }
     return warnings;
 }
@@ -863,7 +881,7 @@ async function runInviter(automation, deps, initialState, ctx) {
     const { summary, tlog, skip, run, pause, refresh } = ctx;
     let state = initialState;
     const targets = parseUidList(automation.travel_companion_target_uid);
-    const departDogName = automation.travel_companion_depart_dog === 'guard' ? GUARD_DOG_NAME : BICHON_NAME;
+    const departDogName = resolveDepartDogName(automation.travel_companion_depart_dog);
     const hour = beijingHour(ctx.serverTimeSec());
 
     const inviteTargets = async (currentState) => {
@@ -1555,6 +1573,7 @@ module.exports = {
     pickCheapestFood,
     pickTravelToy,
     pickRiderDog,
+    resolveDepartDogName,
     companionRole,
     parseUidList,
     beijingHour,
