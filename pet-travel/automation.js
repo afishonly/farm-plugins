@@ -963,7 +963,10 @@ async function runInviter(automation, deps, initialState, ctx) {
             if (dog && departAt > 0) {
                 const waitSec = departAt - ctx.serverTimeSec();
                 const restSec = number(dog.restRemainingSec);
-                if (canTravel(dog) || (restSec > 0 && restSec <= waitSec)) {
+                if (!(canTravel(dog) || (restSec > 0 && restSec <= waitSec))) {
+                    // 发车点前歇不够：释放已占名额，让其他小号补位留车。
+                    if (typeof deps.seamless.release === 'function') deps.seamless.release(number(rider.riderEnd), String(deps.accountId || ''));
+                } else {
                     const mine = deps.seamless.claim(number(rider.riderEnd), String(deps.accountId || ''));
                     if (mine) {
                         if (typeof deps.scheduleTravelTick === 'function') deps.scheduleTravelTick(waitSec * 1000, 'seamless-depart');
@@ -1338,6 +1341,15 @@ function buildSeamlessStore(ctx, fileOverride) {
                 claims.push(id);
                 write({ ...cur, claims });
                 return true;
+            });
+        },
+        release(riderEnd, accountId) {
+            const id = String(accountId || '');
+            if (!id) return;
+            withLock(() => {
+                const cur = read() || {};
+                if (number(cur.riderEnd) !== riderEnd) return;
+                write({ ...cur, claims: cleanClaims(cur.claims).filter((x) => x !== id) });
             });
         },
     };
