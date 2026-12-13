@@ -126,8 +126,10 @@ function isFastCarInvite(invite) {
  */
 // 邀请 state 是车主行程状态（实测 1/3/4），上车 companion_flag 必须填这个 state，填 1 会报邀请失效。
 const RECEIVED_INVITE_PENDING_STATES = [1, 3, 4];
-// 用户定：剩 2 小时 45 分才上车（小号比熊出发约 3h40，同游窗口出发后 1 小时），不抢早。
-// 剩余 = 整段 durationSec - field6（邀请已等待秒数）。
+// 用户定：小号发车 55 分钟后大号上车（同游窗口出发后 1 小时），不抢早。
+// 按发车 elapsed 算，不按倒计时（各种 buff 会缩进旅行时间，倒计时不准）。
+// field6 = 邀请已等待秒数 ≈ 发车后秒数。
+const BOARD_AFTER_DEPART_SEC = 55 * 60;
 const BOARD_MAX_REMAINING_SEC = 2 * 3600 + 45 * 60;
 function inviteRemainingSec(invite) {
     const duration = number(invite && invite.durationSec);
@@ -775,8 +777,9 @@ async function runInviter(automation, deps, initialState, ctx) {
             const sentRow = sentRows.get(targetUid);
             // 邀请 30 分钟过期，出发时发的撑不到剩 2:45 上车点；
             // 剩余 3:05~2:45 窗口内补发一张新的（pending 也补）。
-            const leftSec = number(currentState && currentState.trip && currentState.trip.remainingSec);
-            const resendWindow = leftSec > BOARD_MAX_REMAINING_SEC && leftSec <= 3 * 3600 + 5 * 60;
+            const beginSec = number(currentState && currentState.trip && currentState.trip.beginTime);
+            const elapsedSec = beginSec > 0 ? ctx.serverTimeSec() - beginSec : 0;
+            const resendWindow = elapsedSec >= 35 * 60 && elapsedSec < BOARD_AFTER_DEPART_SEC;
             if (sentRow && number(sentRow.state) === 6) continue;
             if (sentRow && sentRow.pending === true && !resendWindow) continue;
             const sent = await run('邀请同游', 'send-invite', () => deps.sendTravelInvite(targetUid));
@@ -788,9 +791,10 @@ async function runInviter(automation, deps, initialState, ctx) {
     };
 
     if (isTraveling(state)) {
-        const leftSec = number(state && state.trip && state.trip.remainingSec);
-        if (leftSec > 3 * 3600 + 5 * 60 && typeof deps.scheduleTravelTick === 'function') {
-            deps.scheduleTravelTick((leftSec - (3 * 3600 + 5 * 60)) * 1000, 'invite-resend');
+        const beginSec = number(state && state.trip && state.trip.beginTime);
+        const elapsedSec = beginSec > 0 ? ctx.serverTimeSec() - beginSec : 0;
+        if (beginSec > 0 && elapsedSec < 35 * 60 && typeof deps.scheduleTravelTick === 'function') {
+            deps.scheduleTravelTick((35 * 60 - elapsedSec) * 1000, 'invite-resend');
         }
         const deadline = number(state && state.inviteDeadline);
         const aboard = new Set(((state && state.companions) || []).map((row) => String(row.uid)));
@@ -905,7 +909,7 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
         if (!row.inviteCode) return '无邀请码';
         if (whitelist.length && !whitelist.includes(String(row.uid))) return '不在白名单';
         if (!isFastCarInvite(row)) return `整段 ${number(row.durationSec)}s 超过 3 小时 50 分`;
-        if (inviteRemainingSec(row) > BOARD_MAX_REMAINING_SEC) return `剩余 ${inviteRemainingSec(row)}s，还没到剩 2 小时 45 分上车点`;
+        if (number(row.field6) < BOARD_AFTER_DEPART_SEC) return `发车 ${number(row.field6)}s，还没到发车后 55 分钟上车点`;
         return '';
     };
     const received = sortReceivedInvites(allReceived.filter((row) => !rejectReason(row)));
@@ -918,11 +922,11 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
     if (!received.length) {
         const early = allReceived.filter((row) => isPendingReceivedInvite(row) && row.inviteCode
             && (!whitelist.length || whitelist.includes(String(row.uid))) && isFastCarInvite(row)
-            && inviteRemainingSec(row) > BOARD_MAX_REMAINING_SEC);
+            && number(row.field6) < BOARD_AFTER_DEPART_SEC);
         if (early.length && typeof deps.scheduleTravelTick === 'function') {
-            const delaySec = Math.min(...early.map((row) => inviteRemainingSec(row) - BOARD_MAX_REMAINING_SEC));
+            const delaySec = Math.min(...early.map((row) => BOARD_AFTER_DEPART_SEC - number(row.field6)));
             deps.scheduleTravelTick(delaySec * 1000, 'board');
-            tlog(`已记录同游邀请，${Math.ceil(delaySec / 60)} 分钟后剩 2 小时 45 分自动上车`, 'skip', { action: 'board-scheduled' });
+            tlog(`已记录同游邀请，${Math.ceil(delaySec / 60)} 分钟后发车满 55 分钟自动上车`, 'skip', { action: 'board-scheduled' });
         }
         skip('no-invite', whitelist.length
             ? '当前没有白名单小号的同游邀请'
