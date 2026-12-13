@@ -270,7 +270,7 @@ function pickTravelFood(state, automation) {
     for (const food of foods) {
         if (number(food.owned) > 0) return food;
         if (!automation || automation.travel_auto_buy_food !== true) continue;
-        if (!food.shop || !food.shop.goodsId) continue;
+        if (!food.shop || !(food.shop.goodsId || food.shop.goods_id)) continue;
         const switchKey = CURRENCY_SWITCH[String((food.shop && food.shop.currency_id) || '')]
             || CURRENCY_NAME_SWITCH[String(food.currency || '')];
         if (switchKey && automation[switchKey] === true) return food;
@@ -300,7 +300,7 @@ function pickCheapestFood(state, automation) {
     for (const food of foods) {
         if (number(food.owned) > 0) return food;
         if (!automation || automation.travel_auto_buy_food !== true) continue;
-        if (!food.shop || !food.shop.goodsId) continue;
+        if (!food.shop || !(food.shop.goodsId || food.shop.goods_id)) continue;
         const switchKey = CURRENCY_SWITCH[String((food.shop && food.shop.currency_id) || '')]
             || CURRENCY_NAME_SWITCH[String(food.currency || '')];
         if (switchKey && automation[switchKey] === true) return food;
@@ -587,14 +587,14 @@ async function startTrip(automation, deps, initialState, ctx) {
         return;
     }
     if (number(food.owned) <= 0) {
-        if (automation.travel_auto_buy_food !== true || !food.shop || !food.shop.goodsId) {
+        if (automation.travel_auto_buy_food !== true || !food.shop || !(food.shop.goodsId || food.shop.goods_id)) {
             skip('no-food', '高等级食物库存为 0 且不允许自动购买，跳过出发');
             return;
         }
-        const bought = await run(`购买「${food.name || food.id}」`, 'buy-food', () => deps.buyTravelFood(food.shop.goodsId, 1));
+        const bought = await run(`购买「${food.name || food.id}」`, 'buy-food', () => deps.buyTravelFood((food.shop.goodsId || food.shop.goods_id), 1));
         if (!bought) return;
         summary.bought++;
-        tlog(`已购买「${food.name || food.id}」×1（${food.currency || (food.shop && food.shop.currency_id) || ''} ${number(food.price)}）`, 'success', { action: 'buy-food', goodsId: food.shop.goodsId });
+        tlog(`已购买「${food.name || food.id}」×1（${food.currency || (food.shop && food.shop.currency_id) || ''} ${number(food.price)}）`, 'success', { action: 'buy-food', goodsId: (food.shop.goodsId || food.shop.goods_id) });
         await pause(STEP_SPACER_MS);
         try { state = await refresh(); } catch (error) {
             summary.errors++;
@@ -692,14 +692,14 @@ async function acquireFood(automation, deps, state, ctx, pickFood) {
         return null;
     }
     if (number(food.owned) > 0) return { food, state };
-    if (automation.travel_auto_buy_food !== true || !food.shop || !food.shop.goodsId) {
+    if (automation.travel_auto_buy_food !== true || !food.shop || !(food.shop.goodsId || food.shop.goods_id)) {
         skip('no-food', '食物库存为 0 且不允许自动购买，跳过出发');
         return null;
     }
-    const bought = await run(`购买「${food.name || food.id}」`, 'buy-food', () => deps.buyTravelFood(food.shop.goodsId, 1));
+    const bought = await run(`购买「${food.name || food.id}」`, 'buy-food', () => deps.buyTravelFood((food.shop.goodsId || food.shop.goods_id), 1));
     if (!bought) return null;
     summary.bought++;
-    tlog(`已购买「${food.name || food.id}」×1（${food.currency || (food.shop && food.shop.currency_id) || ''} ${number(food.price)}）`, 'success', { action: 'buy-food', goodsId: food.shop.goodsId });
+    tlog(`已购买「${food.name || food.id}」×1（${food.currency || (food.shop && food.shop.currency_id) || ''} ${number(food.price)}）`, 'success', { action: 'buy-food', goodsId: (food.shop.goodsId || food.shop.goods_id) });
     await pause(STEP_SPACER_MS);
     let freshState;
     try { freshState = await refresh(); } catch (error) {
