@@ -921,20 +921,30 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
         return false;
     }
     const toy = pickTravelToy(acquired.state);
-    const trip = await run('蹭车出发', 'companion-place', () => placeWithSettleFallback(automation, deps, ctx, {
-        foodId: acquired.food.id,
-        toyId: toy ? toy.id : '',
-        dogId: dog.id,
-        foodCount: 1,
-        toyCount: 1,
-        companionUid: invite.uid,
-        companionFlag: 1,
-        inviteCode: invite.inviteCode,
-    }));
+    // 逐张试邀请：旧邀请可能已失效（服务端回「当前邀请已失效」），
+    // 不能因为第一张失效就放弃后面新鲜的邀请。
+    let trip = null;
+    let usedInvite = invite;
+    for (const candidate of received) {
+        usedInvite = candidate;
+        trip = await run('蹭车出发', 'companion-place', () => placeWithSettleFallback(automation, deps, ctx, {
+            foodId: acquired.food.id,
+            toyId: toy ? toy.id : '',
+            dogId: dog.id,
+            foodCount: 1,
+            toyCount: 1,
+            companionUid: candidate.uid,
+            companionFlag: 1,
+            inviteCode: candidate.inviteCode,
+        }));
+        if (trip) break;
+        tlog(`邀请 uid=${candidate.uid} 上车失败，试下一张邀请`, 'skip', { action: 'invite-retry-next', uid: String(candidate.uid) });
+    }
     if (!trip) return false;
+    const invite2 = usedInvite;
     summary.companion++;
     summary.trip++;
-    recordCarSpecies(invite.inviteCode, dog.name);
+    recordCarSpecies(invite2.inviteCode, dog.name);
     try {
         const freshState = await ctx.refresh();
         await ensureGuardAfterDepart(deps, freshState, ctx, dog.id);
@@ -942,8 +952,8 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
         summary.errors++;
         tlog(`蹭车后刷新状态失败: ${(error && error.message) || error}，本轮不补看护位`, 'error', { action: 'refresh' });
     }
-    tlog(`已蹭车：「${dog.name || dog.id}」跟 ${invite.nickname || invite.uid} 同游（整段约 ${Math.round(number(invite.durationSec) / 60)} 分钟）`, 'success', {
-        action: 'companion-place', dogId: dog.id, uid: String(invite.uid),
+    tlog(`已蹭车：「${dog.name || dog.id}」跟 ${invite2.nickname || invite2.uid} 同游（整段约 ${Math.round(number(invite2.durationSec) / 60)} 分钟）`, 'success', {
+        action: 'companion-place', dogId: dog.id, uid: String(invite2.uid),
     });
     return true;
 }
