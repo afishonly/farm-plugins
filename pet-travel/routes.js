@@ -63,6 +63,11 @@ function registerPetTravelRoutes({ app, provider, getAccountIdFromRequest, canAc
     // 用卡牌碎片解锁明信片（CardBookService.UnlockCardByFragment，请求 {card_id}）。
     // 碎片不足时服务端回 1000019「卡牌碎片·川蜀不足」，错误原文直接透给前端。
     app.post('/api/activity/pet-travel/card/unlock', withAccount((accountId, req) => provider.unlockPetTravelCard(accountId, req.body && req.body.cardId)));
+    app.get('/api/activity/pet-travel/card/inbox', withAccount((accountId) => provider.getPetTravelCardInbox(accountId)));
+    app.post('/api/activity/pet-travel/card/gift', withAccount((accountId, req) => provider.giftPetTravelCard(accountId, req.body && req.body.uid, req.body && req.body.cardId)));
+    app.post('/api/activity/pet-travel/card/request', withAccount((accountId, req) => provider.requestPetTravelCard(accountId, req.body && req.body.uid, req.body && req.body.cardId)));
+    app.post('/api/activity/pet-travel/card/claim', withAccount((accountId, req) => provider.claimPetTravelCardGift(accountId, req.body && req.body.message)));
+    app.post('/api/activity/pet-travel/card/agree', withAccount((accountId, req) => provider.agreePetTravelCardRequest(accountId, req.body && req.body.message)));
     // 手动跑一轮自动化。
     app.post('/api/activity/pet-travel/tick', withAccount((accountId) => provider.runPetTravelTick(accountId)));
 }

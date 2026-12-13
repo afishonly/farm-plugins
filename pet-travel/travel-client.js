@@ -111,14 +111,21 @@ function createTravelClient(options = {}) {
         return type;
     }
 
-    async function call(service, method, requestType, replyType, payload) {
+    async function call(service, method, requestType, replyType, payload, tolerant = false) {
         if (!sendMsg) throw new Error('旅行协议客户端未接通宿主连接（sendMsg 未注入且宿主 network 不可用）');
         const reqType = lookup(requestType);
         const request = payload == null ? Buffer.alloc(0) : Buffer.from(reqType.encode(reqType.create(payload)).finish());
         const { body } = await sendMsg(service, method, request);
         if (!body || body.length === 0) return {};
-        const reply = lookup(replyType).decode(body);
-        return toPlain(reply);
+        try {
+            return toPlain(lookup(replyType).decode(body));
+        } catch (error) {
+            // BuyGoods 线上回包与本地 schema 不一致（固定 2 字节越界），
+            // 网关错误码为 0 即购买成功，解码失败不能当购买失败中断自动化。
+            if (!tolerant) throw error;
+            log(`BuyGoods 回包解码失败（按购买成功处理，库存靠刷新核对）: ${error.message}`);
+            return { decodeFailed: true };
+        }
     }
 
     // 空请求的方法：直接发 0 字节。
@@ -177,12 +184,18 @@ function createTravelClient(options = {}) {
             };
             return call(TRAVEL_SERVICE, 'PlaceItem', 'gamepb.travelpb.PlaceItemRequest', 'gamepb.travelpb.PlaceItemReply', payload);
         },
-        buyGoods: (goodsId, num = 1) => call(TRAVEL_SERVICE, 'BuyGoods', 'gamepb.travelpb.BuyGoodsRequest', 'gamepb.travelpb.BuyGoodsReply', { goods_id: Number(goodsId), num: Number(num) }),
+        buyGoods: (goodsId, num = 1) => call(TRAVEL_SERVICE, 'BuyGoods', 'gamepb.travelpb.BuyGoodsRequest', 'gamepb.travelpb.BuyGoodsReply', { goods_id: Number(goodsId), num: Number(num) }, true),
         // ---- CardBookService ----
         getCardBook: (bookId = 1) => call(CARDBOOK_SERVICE, 'GetCardBook', 'gamepb.cardbookpb.GetCardBookRequest', 'gamepb.cardbookpb.GetCardBookReply', { book_id: bookId, field_2: 0 }),
         getDailyQuota: () => callEmpty(CARDBOOK_SERVICE, 'GetDailyQuota', 'gamepb.cardbookpb.GetDailyQuotaReply'),
         getFriendCardCounts: (cardId) => call(CARDBOOK_SERVICE, 'GetFriendCardCounts', 'gamepb.cardbookpb.GetFriendCardCountsRequest', 'gamepb.cardbookpb.GetFriendCardCountsReply', { card_id: Number(cardId) }),
         unlockCardByFragment: (cardId) => call(CARDBOOK_SERVICE, 'UnlockCardByFragment', 'gamepb.cardbookpb.UnlockCardByFragmentRequest', 'gamepb.cardbookpb.UnlockCardByFragmentReply', { card_id: Number(cardId) }),
+        getCardInbox: () => callEmpty(CARDBOOK_SERVICE, 'GetCardInbox', 'gamepb.cardbookpb.GetCardInboxReply'),
+        giftCard: (uid, cardId) => call(CARDBOOK_SERVICE, 'GiftCard', 'gamepb.cardbookpb.CardOrderRequest', 'gamepb.cardbookpb.GiftCardReply', { request: require('node:crypto').randomUUID(), uid: Number(uid), card_id: Number(cardId) }),
+        requestCard: (uid, cardId) => call(CARDBOOK_SERVICE, 'RequestCard', 'gamepb.cardbookpb.CardOrderRequest', 'gamepb.cardbookpb.RequestCardReply', { request: require('node:crypto').randomUUID(), uid: Number(uid), card_id: Number(cardId) }),
+        claimCardGift: (message) => call(CARDBOOK_SERVICE, 'ClaimCardGift', 'gamepb.cardbookpb.ClaimCardGiftRequest', 'gamepb.cardbookpb.ClaimCardGiftReply', { message: String(message) }),
+        agreeCardRequest: (message) => call(CARDBOOK_SERVICE, 'AgreeCardRequest', 'gamepb.cardbookpb.AgreeCardRequestRequest', 'gamepb.cardbookpb.AgreeCardRequestReply', { message: String(message) }),
+        rejectCardRequest: (message) => call(CARDBOOK_SERVICE, 'RejectCardRequest', 'gamepb.cardbookpb.RejectCardRequestRequest', 'gamepb.cardbookpb.RejectCardRequestReply', { message: String(message) }),
         // ---- 工具 ----
         encodeVarintBytes,
         decodeVarintBytes,

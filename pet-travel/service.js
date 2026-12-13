@@ -210,7 +210,7 @@ function createTravelService(deps = {}) {
         };
     }
 
-    function collectionDto(data, ownedCardIds) {
+    function collectionDto(data, ownedCardIds, cardCounts = new Map()) {
         const ownedCount = (catalog.cards || []).filter((c) => ownedCardIds.has(str(c.id))).length;
         return {
             total: (catalog.cards || []).length,
@@ -231,6 +231,7 @@ function createTravelService(deps = {}) {
                 series: c.series || '',
                 city: c.city || '',
                 owned: ownedCardIds.has(str(c.id)),
+                count: cardCounts.get(str(c.id)) || 0,
             })),
         };
     }
@@ -250,8 +251,10 @@ function createTravelService(deps = {}) {
     async function readCardBookOwned() {
         try {
             const reply = await client.getCardBook(1);
-            return new Set((reply.cards || []).map((c) => str(c.card_id)));
-        } catch { return new Set(); }
+            const counts = new Map();
+            for (const c of reply.cards || []) counts.set(str(c.card_id), Math.max(1, num(c.count) || 1));
+            return counts;
+        } catch { return new Map(); }
     }
 
     async function readDiaries() {
@@ -274,10 +277,23 @@ function createTravelService(deps = {}) {
         } catch { return []; }
     }
 
+    let lastInvites = { sent: [], received: [] };
+    async function inviteCall(fn) {
+        // 邀请列表撞网关限流 1000032 时退避重试，参数错误不重试。
+        let lastError;
+        for (const delay of [0, 400, 800]) {
+            if (delay) await new Promise((r) => setTimeout(r, delay));
+            try { return await fn(); } catch (error) {
+                lastError = error;
+                if (!/1000032|网络繁忙|timeout|超时/i.test(String((error && error.message) || error))) throw error;
+            }
+        }
+        throw lastError;
+    }
     async function readInvites() {
-        const out = { sent: [], received: [] };
+        const out = { sent: [], received: [], degraded: false };
         try {
-            const reply = await client.listSentInvites();
+            const reply = await inviteCall(() => client.listSentInvites());
             out.sent = (reply.invites || []).map((row) => {
                 const friend = row.friend || {};
                 return {
@@ -291,9 +307,9 @@ function createTravelService(deps = {}) {
                     endTime: num(row.end_time),
                 };
             });
-        } catch { /* 邀请列表读不到时只影响同游面板，不阻塞主状态 */ }
+        } catch { out.degraded = true; out.sent = lastInvites.sent; }
         try {
-            const reply = await client.listReceivedInvites();
+            const reply = await inviteCall(() => client.listReceivedInvites());
             out.received = (reply.invites || []).map((row) => ({
                 state: num(row.state),
                 uid: str(row.uid),
@@ -310,7 +326,8 @@ function createTravelService(deps = {}) {
                 endTime: num(row.end_time),
                 expireTime: num(row.expire_time ?? row.deadline),
             }));
-        } catch { /* 同上 */ }
+        } catch { out.degraded = true; out.received = lastInvites.received; }
+        if (!out.degraded) lastInvites = { sent: out.sent, received: out.received };
         return out;
     }
 
@@ -328,7 +345,7 @@ function createTravelService(deps = {}) {
             readInfo(), readBagItems(), getGuardDogId(), readDiaries(), readCardBookOwned(),
         ]);
         const owned = ownedCardIds(bagItems);
-        for (const id of bookOwned) owned.add(id);
+        for (const id of bookOwned.keys()) owned.add(id);
         const counts = countById(bagItems);
         const invites = await readInvites();
         const now = getServerTimeSec();
@@ -408,7 +425,7 @@ function createTravelService(deps = {}) {
             }),
             cities: (catalog.cities || []).map((city) => cityDto(city, owned, visitedCities)),
             diaries,
-            collection: collectionDto(data, owned),
+            collection: collectionDto(data, owned, bookOwned),
             letters: ((data && data.letters) || []).map((letter) => {
                 const letterRow = (catalog.letters || []).find((l) => num(l.letter_id) === num(letter.letter_id));
                 return {
@@ -611,10 +628,33 @@ function createTravelService(deps = {}) {
         const reply = await client.getFriendCardCounts(Number(cardId));
         return {
             cardId: str(cardId),
-            holders: (reply.counts || []).map((row) => ({ uid: str(row.uid), count: num(row.count) })),
+            holders: (reply.counts || []).map((row) => ({ uid: str(row.uid), count: num(row.count), valid: num(row.valid), unlocked: num(row.unlocked) })),
         };
     }
 
+    async function getTravelCardInbox() {
+        const reply = await client.getCardInbox();
+        return (reply.messages || []).map((row) => ({
+            message: String(row.message || ''), kind: num(row.kind), uid: str(row.uid),
+            cardId: str(row.card_id), nickname: String(row.nickname || ''), createdAt: num(row.created_at),
+        })).filter((row) => row.message && row.cardId && row.cardId !== '0');
+    }
+    async function giftTravelCard(uid, cardId) {
+        const reply = await client.giftCard(uid, cardId);
+        return { ok: true, giftsLeft: num(reply.gifts_left) };
+    }
+    async function requestTravelCard(uid, cardId) {
+        const reply = await client.requestCard(uid, cardId);
+        return { ok: true, askLeft: num(reply.ask_left) };
+    }
+    async function claimTravelCardGift(message) {
+        const reply = await client.claimCardGift(message);
+        return { ok: true, cardId: str(reply.card && reply.card.card_id), count: num(reply.card && reply.card.count) };
+    }
+    async function agreeTravelCardRequest(message) {
+        const reply = await client.agreeCardRequest(message);
+        return { ok: true, cardId: str(reply.card && reply.card.card_id), giftsLeft: num(reply.gifts_left) };
+    }
     async function getTravelCardQuota() {
         try {
             const reply = await client.getDailyQuota();
@@ -642,6 +682,11 @@ function createTravelService(deps = {}) {
         unlockTravelCard,
         getTravelCardHolders,
         getTravelCardQuota,
+        getTravelCardInbox,
+        giftTravelCard,
+        requestTravelCard,
+        claimTravelCardGift,
+        agreeTravelCardRequest,
         settleIsPending,
         ACTIVITY_ID,
         ACTIVITY_GROUP_ID,

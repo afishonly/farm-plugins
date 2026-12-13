@@ -405,7 +405,7 @@ async function runTravelAutomation(automation, deps) {
         skipLogged.set(key, day);
         tlog(message, 'skip', { action: key, ...meta });
     };
-    const summary = { letters: 0, settle: 0, pass: 0, bought: 0, trip: 0, guard: 0, invited: 0, companion: 0, errors: 0 };
+    const summary = { letters: 0, settle: 0, pass: 0, bought: 0, trip: 0, guard: 0, invited: 0, companion: 0, cards: 0, errors: 0 };
     const run = async (title, action, fn) => {
         try {
             return await fn();
@@ -528,6 +528,57 @@ async function runTravelAutomation(automation, deps) {
         }
     }
 
+
+    // 3.5) 明信片社交：复用同游白名单，自动收赠卡、同意求卡、赠重复卡、索要缺卡。
+    if (typeof deps.getTravelCardInbox === 'function') {
+        const whitelist = parseUidList(automation.travel_companion_whitelist);
+        const targets = parseUidList(automation.travel_companion_target_uid);
+        const peers = [...new Set([...whitelist, ...targets])];
+        if (peers.length) {
+            const items = ((state && state.collection && state.collection.items) || []);
+            const countOf = new Map(items.map((c) => [String(c.id), number(c.count)]));
+            const inbox = await run('读取明信片收件箱', 'card-inbox', () => deps.getTravelCardInbox());
+            for (const msg of inbox || []) {
+                if (number(msg.kind) === 1 && typeof deps.claimTravelCardGift === 'function') {
+                    const r = await run('收取赠卡', 'card-claim', () => deps.claimTravelCardGift(msg.message));
+                    if (r) { summary.cards++; tlog(`已收取 ${msg.nickname || msg.uid} 赠的明信片 ${msg.cardId}（重复卡折碎片）`, 'success', { action: 'card-claim' }); await pause(STEP_SPACER_MS); }
+                } else if (number(msg.kind) === 2 && peers.includes(String(msg.uid)) && (countOf.get(String(msg.cardId)) || 0) > 1
+                    && typeof deps.agreeTravelCardRequest === 'function') {
+                    const r = await run('同意求卡', 'card-agree', () => deps.agreeTravelCardRequest(msg.message));
+                    if (r) { summary.cards++; countOf.set(String(msg.cardId), countOf.get(String(msg.cardId)) - 1); tlog(`已同意 ${msg.nickname || msg.uid} 求卡，赠出重复明信片 ${msg.cardId}`, 'success', { action: 'card-agree' }); await pause(STEP_SPACER_MS); }
+                }
+            }
+            const quota = typeof deps.getTravelCardQuota === 'function'
+                ? await run('读取明信片额度', 'card-quota', () => deps.getTravelCardQuota()) : null;
+            let giveLeft = quota ? number(quota.giveLeft) : 0;
+            let askLeft = quota ? number(quota.askLeft) : 0;
+            // 赠重复卡：查好友持有，只送给白名单里没这张且可交易的人。
+            if (giveLeft > 0 && typeof deps.giftTravelCard === 'function' && typeof deps.getTravelCardHolders === 'function') {
+                for (const card of items.filter((c) => (countOf.get(String(c.id)) || 0) > 1)) {
+                    if (giveLeft <= 0) break;
+                    const holders = await run('查好友持卡', 'card-holders', () => deps.getTravelCardHolders(card.id));
+                    const rows = (holders && holders.holders) || [];
+                    const peer = peers.find((uid) => rows.some((r) => String(r.uid) === uid && number(r.count) === 0 && number(r.valid) === 1));
+                    if (!peer) continue;
+                    const r = await run('赠送重复明信片', 'card-gift', () => deps.giftTravelCard(peer, card.id));
+                    if (r) { summary.cards++; giveLeft--; tlog(`已赠重复明信片「${card.name || card.id}」给 ${peer}`, 'success', { action: 'card-gift' }); await pause(STEP_SPACER_MS); }
+                }
+            }
+            // 索要缺卡：额度有限，找到第一个白名单持有者就索要。
+            if (askLeft > 0 && typeof deps.requestTravelCard === 'function' && typeof deps.getTravelCardHolders === 'function') {
+                for (const card of items.filter((c) => !c.owned)) {
+                    const holders = await run('查好友持卡', 'card-holders', () => deps.getTravelCardHolders(card.id));
+                    const rows = (holders && holders.holders) || [];
+                    const peer = peers.find((uid) => rows.some((r) => String(r.uid) === uid && number(r.count) > 0 && number(r.valid) === 1));
+                    if (!peer) continue;
+                    const r = await run('索要明信片', 'card-request', () => deps.requestTravelCard(peer, card.id));
+                    if (r) { summary.cards++; tlog(`已向 ${peer} 索要缺卡「${card.name || card.id}」`, 'success', { action: 'card-request' }); }
+                    break;
+                }
+            }
+        }
+    }
+
     // 4) 出游：同游角色优先（邀请方派比熊+邀大号 / 蹭车方接车），
     //    无角色时走原单人自动出发。
     const role = companionRole(automation);
@@ -568,7 +619,7 @@ async function runTravelAutomation(automation, deps) {
         }
     }
 
-    tlog(`宠物旅行自动化本轮结束：领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、邀请 ${summary.invited}、蹭车 ${summary.companion}、异常 ${summary.errors}`,
+    tlog(`宠物旅行自动化本轮结束：领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、邀请 ${summary.invited}、蹭车 ${summary.companion}、明信片 ${summary.cards}、异常 ${summary.errors}`,
         summary.errors ? 'error' : 'ok', summary);
     return { skipped: false, ...summary };
 }
@@ -590,7 +641,7 @@ async function startTrip(automation, deps, initialState, ctx) {
     // 最高加点的狗正在守护时先收回（要的是让高加点狗去旅行，而不是让它一直看家）。
     let ranked = rank(state && state.dogs);
     const top = ranked[0];
-    if (automation.travel_auto_guard_swap === true && top && top.guarding === true) {
+    if (automation.travel_auto_guard_swap === true && top && top.guarding === true && canTravel({ ...top, guarding: false })) {
         const result = await run('收回守护中的高加点宠物犬', 'withdraw-guard', () => deps.withdrawTravelDog());
         if (!result) return;
         didWithdraw = true;
@@ -605,6 +656,10 @@ async function startTrip(automation, deps, initialState, ctx) {
     }
 
     const dog = ranked.find((row) => canTravel(row));
+    if (!dog && didWithdraw && top) {
+        const restored = await run('恢复守护位', 'deploy-guard', () => deps.deployTravelDog(top.id));
+        if (restored) { summary.guard++; tlog(`收回后无狗可出游，已恢复「${top.name || top.id}」守护位`, 'success', { action: 'deploy-guard', dogId: top.id }); }
+    }
     if (!dog) {
         const resting = rank(state && state.dogs).filter((row) => row && isResting(row));
         skip('no-dog', resting.length
@@ -878,7 +933,7 @@ async function runInviter(automation, deps, initialState, ctx) {
         return false;
     }
     let didWithdraw = false;
-    if (departDog.guarding === true) {
+    if (departDog.guarding === true && canTravel({ ...departDog, guarding: false })) {
         const result = await run(`收回守护中的${departDogName}`, 'withdraw-guard', () => deps.withdrawTravelDog());
         if (!result) return false;
         didWithdraw = true;
@@ -896,7 +951,10 @@ async function runInviter(automation, deps, initialState, ctx) {
         skip('depart-dog-not-ready', rest > 0
             ? `${departDogName}休息剩余 ${Math.ceil(rest / 60)} 分钟，歇够再出发`
             : `${departDogName}当前不可出游（旅行/疲劳/守护中）`);
-        if (didWithdraw) await deployReplacementGuard(deps, state, ctx, null);
+        if (didWithdraw && departDog) {
+            const restored = await run('恢复守护位', 'deploy-guard', () => deps.deployTravelDog(departDog.id));
+            if (restored) { summary.guard++; tlog(`出不了门，已恢复「${departDogName}」守护位`, 'success', { action: 'deploy-guard', dogId: departDog.id }); }
+        }
         return false;
     }
 
@@ -1259,6 +1317,13 @@ function createTravelAutomation(ctx) {
             withdrawTravelDog: () => svc.withdrawTravelDog(),
             deployTravelDog: (dogId) => svc.deployTravelDog(dogId),
             sendTravelInvite: (uid) => svc.sendTravelInvite(uid),
+            getTravelCardInbox: () => svc.getTravelCardInbox(),
+            giftTravelCard: (uid, cardId) => svc.giftTravelCard(uid, cardId),
+            requestTravelCard: (uid, cardId) => svc.requestTravelCard(uid, cardId),
+            claimTravelCardGift: (message) => svc.claimTravelCardGift(message),
+            agreeTravelCardRequest: (message) => svc.agreeTravelCardRequest(message),
+            getTravelCardHolders: (cardId) => svc.getTravelCardHolders(cardId),
+            getTravelCardQuota: () => svc.getTravelCardQuota(),
             accountId: ctx && typeof ctx.accountId === 'function' ? String(ctx.accountId() || '') : '',
             seamless: buildSeamlessStore(ctx),
             scheduleTravelTick: (delayMs, label) => {
@@ -1347,6 +1412,11 @@ function createTravelAutomation(ctx) {
         petTravelUnlockCard: (cardId) => getService().unlockTravelCard(cardId),
         petTravelGetCardHolders: (cardId) => getService().getTravelCardHolders(cardId),
         petTravelGetCardQuota: () => getService().getTravelCardQuota(),
+        petTravelGetCardInbox: () => getService().getTravelCardInbox(),
+        petTravelGiftCard: (uid, cardId) => getService().giftTravelCard(uid, cardId),
+        petTravelRequestCard: (uid, cardId) => getService().requestTravelCard(uid, cardId),
+        petTravelClaimCardGift: (message) => getService().claimTravelCardGift(message),
+        petTravelAgreeCardRequest: (message) => getService().agreeTravelCardRequest(message),
         petTravelRunTick: () => runTravelTick().then(() => ({ ok: true })),
     };
 

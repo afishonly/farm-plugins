@@ -40,6 +40,11 @@ function createPetTravelProvider(deps) {
         unlockPetTravelCard: (accountId, cardId) => call(accountId, 'petTravelUnlockCard', cardId),
         getPetTravelCardHolders: (accountId, cardId) => call(accountId, 'petTravelGetCardHolders', cardId),
         getPetTravelCardQuota: (accountId) => call(accountId, 'petTravelGetCardQuota'),
+        getPetTravelCardInbox: (accountId) => call(accountId, 'petTravelGetCardInbox'),
+        giftPetTravelCard: (accountId, uid, cardId) => call(accountId, 'petTravelGiftCard', uid, cardId),
+        requestPetTravelCard: (accountId, uid, cardId) => call(accountId, 'petTravelRequestCard', uid, cardId),
+        claimPetTravelCardGift: (accountId, message) => call(accountId, 'petTravelClaimCardGift', message),
+        agreePetTravelCardRequest: (accountId, message) => call(accountId, 'petTravelAgreeCardRequest', message),
         // 手动跑一轮自动化（面板「立即执行」用，开关状态仍以自动化配置为准）。
         runPetTravelTick: (accountId) => call(accountId, 'petTravelRunTick'),
     };

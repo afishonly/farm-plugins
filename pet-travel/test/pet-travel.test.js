@@ -447,6 +447,36 @@ describe('自动化一轮', () => {
         assert.equal(summary.skipped, false);
     });
 
+    it('明信片社交：收赠卡 + 同意求卡 + 赠重复 + 索要缺卡', async () => {
+        const calls = [];
+        const { deps } = mockDeps({
+            state: {
+                settlePending: false, trip: { remainingSec: 3600, traveling: true }, letters: [], dogs: [], foods: [], toys: [],
+                collection: { items: [
+                    { id: '1700001', name: '茶馆', owned: true, count: 2 },
+                    { id: '1700002', name: '熊猫', owned: false, count: 0 },
+                ] },
+            },
+            deps: {
+                getTravelCardInbox: async () => [
+                    { message: 'm1', kind: 1, uid: '111', cardId: '1700002', nickname: '甲' },
+                    { message: 'm2', kind: 2, uid: '111', cardId: '1700001', nickname: '甲' },
+                ],
+                claimTravelCardGift: async (m) => { calls.push(['claim', m]); return { ok: true }; },
+                agreeTravelCardRequest: async (m) => { calls.push(['agree', m]); return { ok: true }; },
+                getTravelCardQuota: async () => ({ giveLeft: 3, askLeft: 1 }),
+                getTravelCardHolders: async (cardId) => ({ holders: [{ uid: '111', count: cardId === '1700002' ? 1 : 0, valid: 1 }] }),
+                giftTravelCard: async (uid, cardId) => { calls.push(['gift', uid, cardId]); return { ok: true }; },
+                requestTravelCard: async (uid, cardId) => { calls.push(['request', uid, cardId]); return { ok: true }; },
+            },
+        });
+        const summary = await runTravelAutomation({
+            travel_auto_enabled: true, travel_auto_claim_letter: true, travel_companion_whitelist: '111',
+        }, deps);
+        assert.equal(summary.cards, 3);
+        assert.deepEqual(calls, [['claim', 'm1'], ['agree', 'm2'], ['request', '111', '1700002']]);
+    });
+
     it('总开关未开：整轮跳过', async () => {
         const { deps } = mockDeps();
         const summary = await runTravelAutomation({}, deps);
