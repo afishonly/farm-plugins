@@ -529,11 +529,22 @@ async function runTravelAutomation(automation, deps) {
     }
 
 
-    // 3.5) 明信片社交：复用同游白名单，自动收赠卡、同意求卡、赠重复卡、索要缺卡。
+    // 3.5) 明信片社交：9 号互送补齐，同游白名单不变。
+    // 小号白名单只有大号、大号白名单是全部小号，单看自己配置互送不了；
+    // 每号把自己配置里的 uid 登记进共享文件，卡片对方范围取全登记并集
+    // （大号登记 8 小号 + 小号登记大号 = 9 号互通）。并集含自己也无妨：
+    // 赠卡候选排除持卡人（自己有重复卡必在持卡名单）、索要候选只找
+    // 缺卡的持卡人（自己没这张不在名单），都不会选到自己。
     if (typeof deps.getTravelCardInbox === 'function') {
         const whitelist = parseUidList(automation.travel_companion_whitelist);
         const targets = parseUidList(automation.travel_companion_target_uid);
-        const peers = [...new Set([...whitelist, ...targets])];
+        let registered = [];
+        if (deps.cardPeers && typeof deps.cardPeers.register === 'function') {
+            try { registered = deps.cardPeers.register(deps.accountId || '', [...whitelist, ...targets]) || []; } catch { registered = []; }
+        }
+        // 赠送优先级（用户定）：优先送大号，大号有了顺延其他小号。
+        // 小号 target 就是大号排最前；大号 target 是全部小号，顺序不变。
+        const peers = [...new Set([...targets, ...whitelist, ...registered.map(String)])];
         if (peers.length) {
             const items = ((state && state.cards) || []);
             const countOf = new Map(items.map((c) => [String(c.id), number(c.count)]));
@@ -1282,6 +1293,40 @@ function buildSeamlessStore(ctx) {
     };
 }
 
+// 明信片互送登记表：各号登记自己同游配置里的 uid，读时取并集。
+// 条目 7 天没刷新就过期，避免配置改了旧 uid 还留在互送范围里。
+const CARD_PEER_TTL_MS = 7 * 24 * 3600 * 1000;
+function buildCardPeerStore(ctx) {
+    const runtimePaths = safeRequire('../../src/config/runtime-paths');
+    const file = runtimePaths && typeof runtimePaths.getDataFile === 'function'
+        ? runtimePaths.getDataFile('pet-travel-card-peers.json') : '';
+    if (!file) return null;
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+    return {
+        register(accountId, uids) {
+            const now = Date.now();
+            const cur = read();
+            if (accountId && Array.isArray(uids) && uids.length) {
+                cur[String(accountId)] = { uids: [...new Set(uids.map(String))], updatedAt: now };
+            }
+            const alive = {};
+            const union = new Set();
+            for (const [key, entry] of Object.entries(cur)) {
+                if (!entry || now - number(entry.updatedAt) > CARD_PEER_TTL_MS) continue;
+                alive[key] = entry;
+                for (const uid of entry.uids || []) union.add(String(uid));
+            }
+            try {
+                fs.mkdirSync(path.dirname(file), { recursive: true });
+                fs.writeFileSync(file, JSON.stringify(alive));
+            } catch { /* 登记失败不阻塞本轮，退回自己配置范围 */ }
+            return [...union];
+        },
+    };
+}
+
 function createTravelAutomation(ctx) {
     let service = null;
     let timerStarted = false;
@@ -1334,6 +1379,7 @@ function createTravelAutomation(ctx) {
             getTravelCardQuota: () => svc.getTravelCardQuota(),
             accountId: ctx && typeof ctx.accountId === 'function' ? String(ctx.accountId() || '') : '',
             seamless: buildSeamlessStore(ctx),
+            cardPeers: buildCardPeerStore(ctx),
             scheduleTravelTick: (delayMs, label) => {
                 if (ctx.scheduler && typeof ctx.scheduler.setTimeoutTask === 'function') {
                     ctx.scheduler.setTimeoutTask(`travel_${label || 'once'}`, Math.max(1000, delayMs), () => {

@@ -477,6 +477,30 @@ describe('自动化一轮', () => {
         assert.deepEqual(calls, [['claim', 'm1'], ['agree', 'm2'], ['request', '111', '1700002']]);
     });
 
+    it('明信片互送：登记并集里的小号也能互赠（同游白名单只有大号）', async () => {
+        const calls = [];
+        const { deps } = mockDeps({
+            state: {
+                settlePending: false, trip: { remainingSec: 3600, traveling: true }, letters: [], dogs: [], foods: [], toys: [],
+                cards: [{ id: '1700001', name: '变脸', owned: true, count: 2 }],
+            },
+            deps: {
+                accountId: '6',
+                cardPeers: { register: () => ['1032734162', '1218757083', '1242986591'] },
+                getTravelCardInbox: async () => [],
+                getTravelCardQuota: async () => ({ giveLeft: 3, askLeft: 1 }),
+                // 大号和心失忆都有变脸，属于没这张
+                getTravelCardHolders: async () => ({ holders: [{ uid: '1032734162', count: 1 }, { uid: '1218757083', count: 1 }] }),
+                giftTravelCard: async (uid, cardId) => { calls.push(['gift', uid, cardId]); return { ok: true }; },
+            },
+        });
+        const summary = await runTravelAutomation({
+            travel_auto_enabled: true, travel_auto_claim_letter: true, travel_companion_target_uid: '1032734162',
+        }, deps);
+        assert.equal(summary.cards, 1);
+        assert.deepEqual(calls, [['gift', '1242986591', '1700001']]);
+    });
+
     it('总开关未开：整轮跳过', async () => {
         const { deps } = mockDeps();
         const summary = await runTravelAutomation({}, deps);
