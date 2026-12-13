@@ -555,8 +555,8 @@ describe('同游联动', () => {
         const riderEnd = NOW_15 + 70 * 60;
         const store = { claims: [],
             read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
-            claim: (end, id) => { if (store.claims.includes(id)) return true; if (store.claims.length >= 3) return false; store.claims.push(id); return true; } };
-        for (const id of ['a','b','c']) {
+            claim: (end, id) => { if (store.claims.includes(id)) return true; if (store.claims.length >= 2) return false; store.claims.push(id); return true; } };
+        for (const id of ['a','b']) {
             const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
             deps.seamless = store; deps.accountId = id;
             const summary = await runTravelAutomation(inviterAuto, deps);
@@ -564,7 +564,7 @@ describe('同游联动', () => {
             assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'schedule'));
         }
         const { deps } = mockCompanionDeps(baseState(), NOW_15);
-        deps.seamless = store; deps.accountId = 'd';
+        deps.seamless = store; deps.accountId = 'c';
         const summary = await runTravelAutomation(inviterAuto, deps);
         assert.equal(summary.trip, 1);
     });

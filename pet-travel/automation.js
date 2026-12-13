@@ -130,7 +130,7 @@ const RECEIVED_INVITE_PENDING_STATES = [1, 3, 4];
 // 按发车 elapsed 算，不按倒计时（各种 buff 会缩进旅行时间，倒计时不准）。
 // field6 = 邀请已等待秒数 ≈ 发车后秒数。
 const BOARD_AFTER_DEPART_SEC = 55 * 60;
-const SEAMLESS_SLOTS = 3;
+const SEAMLESS_SLOTS = 2;
 const SEAMLESS_MAX_WAIT_SEC = 75 * 60;
 const SEAMLESS_STALE_SEC = 20 * 60;
 function seamlessDepartAt(rider, nowSec) {
