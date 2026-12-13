@@ -146,7 +146,10 @@ function publishRiderState(deps, state, ctx) {
     if (!deps.seamless || typeof deps.seamless.writeRider !== 'function') return;
     try {
         const end = isTraveling(state) ? number(state && state.trip && state.trip.endTime) : 0;
-        deps.seamless.writeRider(end, ctx.serverTimeSec());
+        // 循环：护主犬发车这轮留 2 个小号备着，搭车轮留 1 个就够。
+        const guard = findDogByName(state, GUARD_DOG_NAME);
+        const slots = guard && (guard.busy === true || number(guard.state) === 2) ? 2 : 1;
+        deps.seamless.writeRider(end, ctx.serverTimeSec(), slots);
     } catch { /* 写排班状态失败不阻塞接车 */ }
 }
 const BOARD_MAX_REMAINING_SEC = 2 * 3600 + 45 * 60;
@@ -1195,17 +1198,17 @@ function buildSeamlessStore(ctx) {
     const write = (obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj)); };
     return {
         read,
-        writeRider(riderEnd, nowSec) {
+        writeRider(riderEnd, nowSec, slots) {
             const cur = read() || {};
             const keepClaims = number(cur.riderEnd) === riderEnd && Array.isArray(cur.claims) ? cur.claims : [];
-            write({ riderEnd, updatedAt: nowSec, claims: keepClaims });
+            write({ riderEnd, updatedAt: nowSec, slots: slots || SEAMLESS_SLOTS, claims: keepClaims });
         },
         claim(riderEnd, accountId) {
             const cur = read() || {};
             if (number(cur.riderEnd) !== riderEnd) return false;
             const claims = Array.isArray(cur.claims) ? cur.claims.map(String) : [];
             if (claims.includes(accountId)) return true;
-            if (claims.length >= SEAMLESS_SLOTS) return false;
+            if (claims.length >= (number(cur.slots) || SEAMLESS_SLOTS)) return false;
             claims.push(accountId);
             write({ ...cur, claims });
             return true;
