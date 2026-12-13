@@ -126,6 +126,14 @@ function isFastCarInvite(invite) {
  */
 // 邀请 state 是车主行程状态（实测 1/3/4），上车 companion_flag 必须填这个 state，填 1 会报邀请失效。
 const RECEIVED_INVITE_PENDING_STATES = [1, 3, 4];
+// 用户定：剩 2 小时 41 分才上车（小号比熊出发约 3h40，同游窗口出发后 1 小时），不抢早。
+// 剩余 = 整段 durationSec - field6（邀请已等待秒数）。
+const BOARD_MAX_REMAINING_SEC = 2 * 3600 + 41 * 60;
+function inviteRemainingSec(invite) {
+    const duration = number(invite && invite.durationSec);
+    const elapsed = number(invite && invite.field6);
+    return duration > 0 ? duration - elapsed : 0;
+}
 function isPendingReceivedInvite(invite) {
     return RECEIVED_INVITE_PENDING_STATES.includes(number(invite && invite.state));
 }
@@ -889,6 +897,7 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
         if (!row.inviteCode) return '无邀请码';
         if (whitelist.length && !whitelist.includes(String(row.uid))) return '不在白名单';
         if (!isFastCarInvite(row)) return `整段 ${number(row.durationSec)}s 超过 3 小时 50 分`;
+        if (inviteRemainingSec(row) > BOARD_MAX_REMAINING_SEC) return `剩余 ${inviteRemainingSec(row)}s，还没到剩 2 小时 41 分上车点`;
         return '';
     };
     const received = sortReceivedInvites(allReceived.filter((row) => !rejectReason(row)));

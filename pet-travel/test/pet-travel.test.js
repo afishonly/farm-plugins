@@ -652,7 +652,7 @@ describe('同游联动', () => {
 
     it('蹭车方 15 点：接白名单邀请，护主犬空闲可派（比熊排除），带最便宜食物', async () => {
         const state = baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, inviteCode: 'code-1' }] },
+            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, field6: 3600, inviteCode: 'code-1' }] },
         });
         const { deps, calls } = mockCompanionDeps(state, NOW_15);
         const summary = await runTravelAutomation(riderAuto, deps);
@@ -668,7 +668,7 @@ describe('同游联动', () => {
 
     it('蹭车方 21 点：护主犬排除改派柯基，护主犬回看护位', async () => {
         const state = baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '222', nickname: '小号2', durationSec: 11952, inviteCode: 'code-2' }] },
+            invites: { sent: [], received: [{ state: 1, uid: '222', nickname: '小号2', durationSec: 11952, field6: 3600, inviteCode: 'code-2' }] },
         });
         const { deps, calls } = mockCompanionDeps(state, NOW_21);
         const summary = await runTravelAutomation(riderAuto, deps);
@@ -680,7 +680,7 @@ describe('同游联动', () => {
 
     it('蹭车方：非白名单邀请不接', async () => {
         const state = baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '陌生人', durationSec: 11952, inviteCode: 'code-9' }] },
+            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '陌生人', durationSec: 11952, field6: 3600, inviteCode: 'code-9' }] },
         });
         const { deps, calls } = mockCompanionDeps(state, NOW_15);
         const summary = await runTravelAutomation(riderAuto, deps);
@@ -691,7 +691,7 @@ describe('同游联动', () => {
     it('蹭车方：护主犬守护中不打扰，只剩比熊时不接车', async () => {
         const state = baseState({
             guardDogId: '90021',
-            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, inviteCode: 'code-1' }] },
+            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, field6: 3600, inviteCode: 'code-1' }] },
         });
         state.dogs = state.dogs.map((d) => {
             if (d.name === '护主犬') return { ...d, guarding: true };
@@ -754,7 +754,7 @@ describe('同游联动', () => {
         assert.equal((await runTravelAutomation(auto, slow.deps)).companion, 0);
 
         const fast = mockCompanionDeps(baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '快车', durationSec: 11952, inviteCode: 'fast-1' }] },
+            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '快车', durationSec: 11952, field6: 3600, inviteCode: 'fast-1' }] },
         }), NOW_15);
         const summary = await runTravelAutomation(auto, fast.deps);
         assert.equal(summary.companion, 1);
@@ -767,7 +767,7 @@ describe('同游联动', () => {
         assert.equal(isPendingReceivedInvite({ state: 4 }), true);
         assert.equal(isPendingReceivedInvite({ state: 3 }), true);
         const state = baseState({
-            invites: { sent: [], received: [{ state: 4, uid: '111', nickname: '属于', durationSec: 13248, inviteCode: 'code-4' }] },
+            invites: { sent: [], received: [{ state: 4, uid: '111', nickname: '属于', durationSec: 13248, field6: 3600, inviteCode: 'code-4' }] },
         });
         const { deps, calls } = mockCompanionDeps(state, NOW_15);
         const summary = await runTravelAutomation(riderAuto, deps);
@@ -805,8 +805,8 @@ describe('同游联动', () => {
             invites: {
                 sent: [],
                 received: [
-                    { state: 4, uid: '222', nickname: '晚出发', durationSec: 13248, inviteCode: 'late', beginTime: NOW_15 - 600 },
-                    { state: 4, uid: '111', nickname: '早出发', durationSec: 13248, inviteCode: 'early', beginTime: NOW_15 - 3000 },
+                    { state: 4, uid: '222', nickname: '晚出发', durationSec: 13248, field6: 3600, inviteCode: 'late', beginTime: NOW_15 - 600 },
+                    { state: 4, uid: '111', nickname: '早出发', durationSec: 13248, field6: 3600, inviteCode: 'early', beginTime: NOW_15 - 3000 },
                 ],
             },
         });
