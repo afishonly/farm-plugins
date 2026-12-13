@@ -301,6 +301,8 @@ function createTravelService(deps = {}) {
                 avatar: String(row.avatar || ''),
                 durationSec: num(row.duration_sec),
                 durationMin: num(row.duration_min),
+                field6: num(row.field_6),
+                field8: num(row.field_8),
                 inviteCode: String(row.invite_code || ''),
                 // 实测回包没有时间字段（只有 duration_sec 整段时长）；若服务端
                 // 以后下发出发/过期时刻，透传给自动化按上车窗口紧迫度排序。
