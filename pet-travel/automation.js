@@ -1308,8 +1308,11 @@ function buildCardPeerStore(ctx) {
         register(accountId, uids) {
             const now = Date.now();
             const cur = read();
-            if (accountId && Array.isArray(uids) && uids.length) {
-                cur[String(accountId)] = { uids: [...new Set(uids.map(String))], updatedAt: now };
+            if (Array.isArray(uids) && uids.length) {
+                // 宿主 ctx.accountId 实测未注入，用 uid 集合签名作键：
+                // 大号登记 8 小号、小号登记大号，两条记录并集即 9 号。
+                const key = accountId ? String(accountId) : [...new Set(uids.map(String))].sort().join(',');
+                cur[key] = { uids: [...new Set(uids.map(String))], updatedAt: now };
             }
             const alive = {};
             const union = new Set();
