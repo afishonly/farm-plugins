@@ -807,6 +807,10 @@ async function runInviter(automation, deps, initialState, ctx) {
         }
         return true;
     }
+    if (automation.travel_auto_start_trip !== true) {
+        skip('start-trip-off', '自动出发开关未开启，邀请方不出发');
+        return false;
+    }
     if (isSettlePending(state)) {
         skip('settle-pending', '游历结算待领取，先结算再出发');
         return false;

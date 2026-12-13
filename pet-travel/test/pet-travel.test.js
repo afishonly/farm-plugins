@@ -526,6 +526,7 @@ describe('同游联动', () => {
     }
     const inviterAuto = {
         travel_auto_enabled: true,
+        travel_auto_start_trip: true,
         travel_auto_buy_food: true,
         travel_auto_buy_allow_gold: true,
         travel_companion_role: 'inviter',
