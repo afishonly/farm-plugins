@@ -133,6 +133,16 @@ const BOARD_AFTER_DEPART_SEC = 55 * 60;
 const SEAMLESS_SLOTS = 2;
 const SEAMLESS_MAX_WAIT_SEC = 75 * 60;
 const SEAMLESS_STALE_SEC = 20 * 60;
+// 宿主 worker ctx 把账号 id 放在 ctx.env.accountId()（FARM_ACCOUNT_ID），
+// 不是 ctx.accountId。读错位置会让所有号共用空身份 claim 名额：
+// 第一个号 claim('') 后其余号 includes('') 全判已占名额，一起 hold 到发车点。
+function resolveAccountId(ctx) {
+    try {
+        if (ctx && ctx.env && typeof ctx.env.accountId === 'function') return String(ctx.env.accountId() || '');
+        if (ctx && typeof ctx.accountId === 'function') return String(ctx.accountId() || '');
+    } catch { /* 身份读不到按空处理，claim 会拒绝空身份 */ }
+    return '';
+}
 function seamlessDepartAt(rider, nowSec) {
     if (!rider || number(rider.riderEnd) <= nowSec) return 0;
     if (nowSec - number(rider.updatedAt) > SEAMLESS_STALE_SEC) return 0;
@@ -1244,7 +1254,7 @@ function buildTravelService(ctx) {
     };
 
     const runtimePaths = safeRequire('../../src/config/runtime-paths');
-    const accountId = ctx && typeof ctx.accountId === 'function' ? String(ctx.accountId() || '') : '';
+    const accountId = resolveAccountId(ctx);
     const claimedSettleFile = runtimePaths && typeof runtimePaths.getDataFile === 'function' && accountId
         ? runtimePaths.getDataFile(`pet-travel-claimed-settle-${accountId}.json`)
         : '';
@@ -1264,31 +1274,53 @@ function buildTravelService(ctx) {
     });
 }
 
-function buildSeamlessStore(ctx) {
+function buildSeamlessStore(ctx, fileOverride) {
     const runtimePaths = safeRequire('../../src/config/runtime-paths');
-    const file = runtimePaths && typeof runtimePaths.getDataFile === 'function'
-        ? runtimePaths.getDataFile('pet-travel-rider-state.json') : '';
+    const file = fileOverride || (runtimePaths && typeof runtimePaths.getDataFile === 'function'
+        ? runtimePaths.getDataFile('pet-travel-rider-state.json') : '');
     if (!file) return null;
     const fs = require('node:fs');
     const path = require('node:path');
     const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
     const write = (obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj)); };
+    // 多个 worker 同时 claim 是读-改-写竞态，用锁文件串行化。
+    const withLock = (fn) => {
+        const lockFile = `${file}.lock`;
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        let fd = null;
+        for (let i = 0; i < 50 && fd === null; i++) {
+            try { fd = fs.openSync(lockFile, 'wx'); }
+            catch {
+                try { if (Date.now() - fs.statSync(lockFile).mtimeMs > 10000) fs.unlinkSync(lockFile); } catch { /* 锁刚释放 */ }
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+            }
+        }
+        try { return fn(); }
+        finally { if (fd !== null) { try { fs.closeSync(fd); } catch { /* ignore */ } try { fs.unlinkSync(lockFile); } catch { /* ignore */ } } }
+    };
+    const cleanClaims = (claims) => [...new Set((Array.isArray(claims) ? claims : []).map(String).filter(Boolean))];
     return {
         read,
         writeRider(riderEnd, nowSec, slots) {
-            const cur = read() || {};
-            const keepClaims = number(cur.riderEnd) === riderEnd && Array.isArray(cur.claims) ? cur.claims : [];
-            write({ riderEnd, updatedAt: nowSec, slots: slots || SEAMLESS_SLOTS, claims: keepClaims });
+            withLock(() => {
+                const cur = read() || {};
+                const keepClaims = number(cur.riderEnd) === riderEnd ? cleanClaims(cur.claims) : [];
+                write({ riderEnd, updatedAt: nowSec, slots: slots || SEAMLESS_SLOTS, claims: keepClaims });
+            });
         },
         claim(riderEnd, accountId) {
-            const cur = read() || {};
-            if (number(cur.riderEnd) !== riderEnd) return false;
-            const claims = Array.isArray(cur.claims) ? cur.claims.map(String) : [];
-            if (claims.includes(accountId)) return true;
-            if (claims.length >= (number(cur.slots) || SEAMLESS_SLOTS)) return false;
-            claims.push(accountId);
-            write({ ...cur, claims });
-            return true;
+            const id = String(accountId || '');
+            if (!id) return false; // 空身份不占名额，照常发车，不许全员共用一个名额
+            return withLock(() => {
+                const cur = read() || {};
+                if (number(cur.riderEnd) !== riderEnd) return false;
+                const claims = cleanClaims(cur.claims);
+                if (claims.includes(id)) return true;
+                if (claims.length >= (number(cur.slots) || SEAMLESS_SLOTS)) return false;
+                claims.push(id);
+                write({ ...cur, claims });
+                return true;
+            });
         },
     };
 }
@@ -1342,7 +1374,7 @@ function createTravelAutomation(ctx) {
     };
 
     const log = (tag, msg, meta) => {
-        const accountId = ctx && typeof ctx.accountId === 'function' ? String(ctx.accountId() || '') : '';
+        const accountId = resolveAccountId(ctx);
         const enriched = accountId ? { ...(meta || {}), accountId } : meta;
         if (ctx && typeof ctx.log === 'function') ctx.log(tag, msg, enriched);
         else if (typeof console !== 'undefined' && console.log) console.log(`[${tag}] ${msg}`);
@@ -1380,7 +1412,7 @@ function createTravelAutomation(ctx) {
             agreeTravelCardRequest: (message) => svc.agreeTravelCardRequest(message),
             getTravelCardHolders: (cardId) => svc.getTravelCardHolders(cardId),
             getTravelCardQuota: () => svc.getTravelCardQuota(),
-            accountId: ctx && typeof ctx.accountId === 'function' ? String(ctx.accountId() || '') : '',
+            accountId: resolveAccountId(ctx),
             seamless: buildSeamlessStore(ctx),
             cardPeers: buildCardPeerStore(ctx),
             scheduleTravelTick: (delayMs, label) => {
@@ -1500,6 +1532,8 @@ function createTravelAutomation(ctx) {
 
 module.exports = {
     createTravelAutomation,
+    buildSeamlessStore,
+    resolveAccountId,
     runTravelAutomation,
     startTrip,
     runInviter,

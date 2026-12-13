@@ -21,6 +21,8 @@ const { encodeVarintBytes, decodeVarintBytes } = require('../travel-client');
 const { createTravelService, settleIsPending, ACTIVITY_BEGIN, ACTIVITY_END } = require('../service');
 const {
     runTravelAutomation,
+    buildSeamlessStore,
+    resolveAccountId,
     isTravelAutomationEnabled,
     isActivityActive,
     rankTravelDogs,
@@ -637,6 +639,28 @@ describe('同游联动', () => {
         inviter.deps.seamless = store; inviter.deps.accountId = 'a';
         await runTravelAutomation(inviterAuto, inviter.deps);
         assert.equal(writes.length, 1);
+    });
+
+    it('无缝排班回归：身份从 ctx.env.accountId 读，空身份不占名额，搭车轮只留1个', () => {
+        // 2026-12-13 实况：插件读 ctx.accountId（宿主没注入）全员空身份，
+        // claims=[""] 后 5 个小号全判已占名额，一起 hold 到发车点同时发车。
+        assert.equal(resolveAccountId({ env: { accountId: () => '8' } }), '8');
+        assert.equal(resolveAccountId({}), '');
+        const fs = require('node:fs');
+        const os = require('node:os');
+        const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seamless-')), 'rider.json');
+        const store = buildSeamlessStore(null, file);
+        const riderEnd = NOW_15 + 70 * 60;
+        store.writeRider(riderEnd, NOW_15, 1); // 搭车轮留1
+        assert.equal(store.claim(riderEnd, ''), false);
+        assert.equal(store.claim(riderEnd, '8'), true);
+        assert.equal(store.claim(riderEnd, '8'), true); // 同号重复 claim 仍是自己的名额
+        assert.equal(store.claim(riderEnd, '9'), false); // 名额满，照常提前发车不 hold
+        assert.equal(store.claim(riderEnd, ''), false);
+        store.writeRider(riderEnd + 3600, NOW_15, 2); // 发车轮留2，新一轮清旧 claims
+        assert.equal(store.claim(riderEnd + 3600, '9'), true);
+        assert.equal(store.claim(riderEnd + 3600, '11'), true);
+        assert.equal(store.claim(riderEnd + 3600, '15'), false);
     });
 
     it('邀请方：比熊空闲出发后邀请大号', async () => {
