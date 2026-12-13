@@ -765,7 +765,7 @@ describe('同游联动', () => {
     it('蹭车方：received 邀请 state=4（2026-12-13 实测）也接车', async () => {
         assert.equal(isPendingReceivedInvite({ state: 1 }), true);
         assert.equal(isPendingReceivedInvite({ state: 4 }), true);
-        assert.equal(isPendingReceivedInvite({ state: 3 }), false);
+        assert.equal(isPendingReceivedInvite({ state: 3 }), true);
         const state = baseState({
             invites: { sent: [], received: [{ state: 4, uid: '111', nickname: '属于', durationSec: 13248, inviteCode: 'code-4' }] },
         });
@@ -775,12 +775,13 @@ describe('同游联动', () => {
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
         assert.equal(place[1].companionUid, '111');
         assert.equal(place[1].inviteCode, 'code-4');
+        assert.equal(place[1].companionFlag, 4);
     });
 
     it('蹭车方：被过滤的邀请打日志带 state/uid/durationSec', async () => {
         const logs = [];
         const state = baseState({
-            invites: { sent: [], received: [{ state: 3, uid: '111', nickname: '小号1', durationSec: 13248, inviteCode: 'code-3' }] },
+            invites: { sent: [], received: [{ state: 2, uid: '111', nickname: '小号1', durationSec: 13248, inviteCode: 'code-3' }] },
         });
         const { deps, calls } = mockCompanionDeps(state, NOW_15);
         deps.log = (tag, msg) => logs.push(msg);
@@ -788,7 +789,7 @@ describe('同游联动', () => {
         assert.equal(summary.companion, 0);
         assert.equal(calls.filter((c) => Array.isArray(c) && c[0] === 'place').length, 0);
         assert.ok(logs.some((msg) => msg.includes('被过滤') && msg.includes('uid=111')
-            && msg.includes('state=3') && msg.includes('durationSec=13248')));
+            && msg.includes('state=2') && msg.includes('durationSec=13248')));
     });
 
     it('接车排序：优先窗口最紧的邀请，无时间字段保持服务端顺序', async () => {
