@@ -558,10 +558,13 @@ async function runTravelAutomation(automation, deps) {
                     if (giveLeft <= 0) break;
                     const holders = await run('查好友持卡', 'card-holders', () => deps.getTravelCardHolders(card.id));
                     const rows = (holders && holders.holders) || [];
-                    const peer = peers.find((uid) => rows.some((r) => String(r.uid) === uid && number(r.count) === 0 && number(r.valid) === 1));
-                    if (!peer) continue;
-                    const r = await run('赠送重复明信片', 'card-gift', () => deps.giftTravelCard(peer, card.id));
-                    if (r) { summary.cards++; giveLeft--; tlog(`已赠重复明信片「${card.name || card.id}」给 ${peer}`, 'success', { action: 'card-gift' }); await pause(STEP_SPACER_MS); }
+                    // 持卡接口只回有卡的人（count 恒 1），不在名单里才可能缺卡；逐个试，服务端拒绝换下一个。
+                    const candidates = peers.filter((uid) => !rows.some((r) => String(r.uid) === uid));
+                    for (const peer of candidates) {
+                        if (giveLeft <= 0) break;
+                        const r = await run('赠送重复明信片', 'card-gift', () => deps.giftTravelCard(peer, card.id));
+                        if (r) { summary.cards++; giveLeft--; countOf.set(String(card.id), countOf.get(String(card.id)) - 1); tlog(`已赠重复明信片「${card.name || card.id}」给 ${peer}`, 'success', { action: 'card-gift' }); await pause(STEP_SPACER_MS); break; }
+                    }
                 }
             }
             // 索要缺卡：额度有限，找到第一个白名单持有者就索要。
@@ -569,11 +572,14 @@ async function runTravelAutomation(automation, deps) {
                 for (const card of items.filter((c) => !c.owned)) {
                     const holders = await run('查好友持卡', 'card-holders', () => deps.getTravelCardHolders(card.id));
                     const rows = (holders && holders.holders) || [];
-                    const peer = peers.find((uid) => rows.some((r) => String(r.uid) === uid && number(r.count) > 1 && number(r.valid) === 1));
-                    if (!peer) continue;
-                    const r = await run('索要明信片', 'card-request', () => deps.requestTravelCard(peer, card.id));
-                    if (r) { summary.cards++; tlog(`已向 ${peer} 索要缺卡「${card.name || card.id}」`, 'success', { action: 'card-request' }); }
-                    break;
+                    // count 恒 1 看不出谁有重复卡，逐个向持有者索要，服务端拒绝换下一个。
+                    const candidates = peers.filter((uid) => rows.some((r) => String(r.uid) === uid));
+                    let asked = false;
+                    for (const peer of candidates) {
+                        const r = await run('索要明信片', 'card-request', () => deps.requestTravelCard(peer, card.id));
+                        if (r) { summary.cards++; tlog(`已向 ${peer} 索要缺卡「${card.name || card.id}」`, 'success', { action: 'card-request' }); asked = true; break; }
+                    }
+                    if (asked) break;
                 }
             }
         }
