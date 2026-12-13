@@ -140,6 +140,15 @@ function seamlessDepartAt(rider, nowSec) {
     if (at <= nowSec || at - nowSec > SEAMLESS_MAX_WAIT_SEC) return 0;
     return at;
 }
+// 大号（rider，或 both 且 depart_first）每轮把自己的结束时间写进共享文件，
+// 小号发车前据此留车排班。邀请方绝不能写，会把大号的结束时间冲掉。
+function publishRiderState(deps, state, ctx) {
+    if (!deps.seamless || typeof deps.seamless.writeRider !== 'function') return;
+    try {
+        const end = isTraveling(state) ? number(state && state.trip && state.trip.endTime) : 0;
+        deps.seamless.writeRider(end, ctx.serverTimeSec());
+    } catch { /* 写排班状态失败不阻塞接车 */ }
+}
 const BOARD_MAX_REMAINING_SEC = 2 * 3600 + 45 * 60;
 function inviteRemainingSec(invite) {
     const duration = number(invite && invite.durationSec);
@@ -1045,12 +1054,8 @@ async function runBoth(automation, deps, initialState, ctx) {
     let state = initialState;
     const whitelist = parseUidList(automation.travel_companion_whitelist);
     const hour = beijingHour(ctx.serverTimeSec());
-    if (deps.seamless && typeof deps.seamless.writeRider === 'function') {
-        try {
-            const end = isTraveling(state) ? number(state && state.trip && state.trip.endTime) : 0;
-            deps.seamless.writeRider(end, ctx.serverTimeSec());
-        } catch { /* 写排班状态失败不阻塞接车 */ }
-    }
+    // both 里只有大号（depart_first）是排班的 rider，小号 both 不写。
+    if (automation.travel_companion_depart_first === true) publishRiderState(deps, state, ctx);
 
     if (isTraveling(state)) {
         await runInviter(automation, deps, state, ctx);
@@ -1093,6 +1098,7 @@ async function runRider(automation, deps, initialState, ctx) {
     let state = initialState;
     const whitelist = parseUidList(automation.travel_companion_whitelist);
     const hour = beijingHour(ctx.serverTimeSec());
+    publishRiderState(deps, state, ctx);
 
     if (isTraveling(state)) {
         const left = number(state && state.trip && state.trip.remainingSec);
@@ -1108,6 +1114,8 @@ async function runRider(automation, deps, initialState, ctx) {
         if (state && !isTraveling(state) && !isSettlePending(state)) {
             await acceptCompanionInvite(automation, deps, state, ctx, whitelist, hour);
             state = ctx.getState();
+            // 刚上车就把新结束时间写出去，不等下一轮 10 分钟。
+            publishRiderState(deps, state, ctx);
         }
     }
 

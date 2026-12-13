@@ -569,6 +569,22 @@ describe('同游联动', () => {
         assert.equal(summary.trip, 1);
     });
 
+    it('无缝排班：rider 大号旅行中把结束时间写进共享文件，邀请方不写', async () => {
+        const riderEnd = NOW_15 + 70 * 60;
+        const writes = [];
+        const store = { read: () => null, claim: () => false,
+            writeRider: (end, now) => writes.push([end, now]) };
+        const traveling = baseState({ trip: { remainingSec: 70 * 60, traveling: true, endTime: riderEnd } });
+        const rider = mockCompanionDeps(traveling, NOW_15);
+        rider.deps.seamless = store;
+        await runTravelAutomation(riderAuto, rider.deps);
+        assert.deepEqual(writes, [[riderEnd, NOW_15]]);
+        const inviter = mockCompanionDeps(baseState(), NOW_15);
+        inviter.deps.seamless = store; inviter.deps.accountId = 'a';
+        await runTravelAutomation(inviterAuto, inviter.deps);
+        assert.equal(writes.length, 1);
+    });
+
     it('邀请方：比熊空闲出发后邀请大号', async () => {
         const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
         const summary = await runTravelAutomation(inviterAuto, deps);
