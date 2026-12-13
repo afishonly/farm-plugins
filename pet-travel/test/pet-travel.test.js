@@ -715,6 +715,7 @@ describe('同游联动', () => {
     it('双角色大号：护主犬好了出发邀全部小号，20 点后不出发', async () => {
         const bothAuto = {
             travel_auto_enabled: true,
+            travel_auto_start_trip: true,
             travel_auto_buy_food: true,
             travel_auto_buy_allow_gold: true,
             travel_companion_role: 'both',
