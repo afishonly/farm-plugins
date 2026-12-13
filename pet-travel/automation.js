@@ -773,8 +773,12 @@ async function runInviter(automation, deps, initialState, ctx) {
         for (const targetUid of targets) {
             if (aboard.has(targetUid)) continue;
             const sentRow = sentRows.get(targetUid);
-            // pending=邀请已送达待响应、state=6 已同行，都不用重复发。
-            if (sentRow && (sentRow.pending === true || number(sentRow.state) === 6)) continue;
+            // 邀请 30 分钟过期，出发时发的撑不到剩 2:45 上车点；
+            // 剩余 3:05~2:45 窗口内补发一张新的（pending 也补）。
+            const leftSec = number(currentState && currentState.trip && currentState.trip.remainingSec);
+            const resendWindow = leftSec > BOARD_MAX_REMAINING_SEC && leftSec <= 3 * 3600 + 5 * 60;
+            if (sentRow && number(sentRow.state) === 6) continue;
+            if (sentRow && sentRow.pending === true && !resendWindow) continue;
             const sent = await run('邀请同游', 'send-invite', () => deps.sendTravelInvite(targetUid));
             if (!sent) continue;
             summary.invited++;
@@ -784,6 +788,10 @@ async function runInviter(automation, deps, initialState, ctx) {
     };
 
     if (isTraveling(state)) {
+        const leftSec = number(state && state.trip && state.trip.remainingSec);
+        if (leftSec > 3 * 3600 + 5 * 60 && typeof deps.scheduleTravelTick === 'function') {
+            deps.scheduleTravelTick((leftSec - (3 * 3600 + 5 * 60)) * 1000, 'invite-resend');
+        }
         const deadline = number(state && state.inviteDeadline);
         const aboard = new Set(((state && state.companions) || []).map((row) => String(row.uid)));
         const pending = targets.filter((uid) => !aboard.has(uid));
@@ -908,6 +916,14 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
         { filtered: filtered.map((row) => ({ uid: String(row.uid), state: number(row.state), durationSec: number(row.durationSec) })) });
     }
     if (!received.length) {
+        const early = allReceived.filter((row) => isPendingReceivedInvite(row) && row.inviteCode
+            && (!whitelist.length || whitelist.includes(String(row.uid))) && isFastCarInvite(row)
+            && inviteRemainingSec(row) > BOARD_MAX_REMAINING_SEC);
+        if (early.length && typeof deps.scheduleTravelTick === 'function') {
+            const delaySec = Math.min(...early.map((row) => inviteRemainingSec(row) - BOARD_MAX_REMAINING_SEC));
+            deps.scheduleTravelTick(delaySec * 1000, 'board');
+            tlog(`已记录同游邀请，${Math.ceil(delaySec / 60)} 分钟后剩 2 小时 45 分自动上车`, 'skip', { action: 'board-scheduled' });
+        }
         skip('no-invite', whitelist.length
             ? '当前没有白名单小号的同游邀请'
             : '当前没有比熊/护主犬的同游邀请（超过 3 小时 50 分的不接）');
@@ -1170,6 +1186,13 @@ function createTravelAutomation(ctx) {
             withdrawTravelDog: () => svc.withdrawTravelDog(),
             deployTravelDog: (dogId) => svc.deployTravelDog(dogId),
             sendTravelInvite: (uid) => svc.sendTravelInvite(uid),
+            scheduleTravelTick: (delayMs, label) => {
+                if (ctx.scheduler && typeof ctx.scheduler.setTimeoutTask === 'function') {
+                    ctx.scheduler.setTimeoutTask(`travel_${label || 'once'}`, Math.max(1000, delayMs), () => {
+                        runTravelTick().catch(() => null);
+                    });
+                }
+            },
             getServerTimeSec: utils && utils.getServerTimeSec ? utils.getServerTimeSec : undefined,
             log,
         };

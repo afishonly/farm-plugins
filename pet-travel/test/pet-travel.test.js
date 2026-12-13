@@ -615,7 +615,7 @@ describe('同游联动', () => {
 
     it('邀请方：目标 pending 待响应时不重复发邀请', async () => {
         const state = baseState({
-            trip: { remainingSec: 10000, traveling: true },
+            trip: { remainingSec: 12000, traveling: true },
             inviteDeadline: NOW_15 + 600,
             invites: { sent: [{ uid: '1006806548', state: 1, pending: true }], received: [] },
         });
@@ -639,7 +639,7 @@ describe('同游联动', () => {
 
     it('邀请方：旅行中大号未上车且窗口未关，补发邀请', async () => {
         const state = baseState({
-            trip: { remainingSec: 10000, traveling: true },
+            trip: { remainingSec: 12000, traveling: true },
             inviteDeadline: NOW_15 + 600,
         });
         state.dogs = state.dogs.map((d) => (d.name === '比熊犬' ? { ...d, state: 2, busy: true } : d));
