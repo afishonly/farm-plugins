@@ -465,7 +465,7 @@ describe('自动化一轮', () => {
                 claimTravelCardGift: async (m) => { calls.push(['claim', m]); return { ok: true }; },
                 agreeTravelCardRequest: async (m) => { calls.push(['agree', m]); return { ok: true }; },
                 getTravelCardQuota: async () => ({ giveLeft: 3, askLeft: 1 }),
-                getTravelCardHolders: async (cardId) => ({ holders: [{ uid: '111', count: cardId === '1700002' ? 1 : 0, valid: 1 }] }),
+                getTravelCardHolders: async (cardId) => ({ holders: [{ uid: '111', count: cardId === '1700002' ? 2 : 0, valid: 1 }] }),
                 giftTravelCard: async (uid, cardId) => { calls.push(['gift', uid, cardId]); return { ok: true }; },
                 requestTravelCard: async (uid, cardId) => { calls.push(['request', uid, cardId]); return { ok: true }; },
             },

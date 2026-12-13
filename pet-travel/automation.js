@@ -569,7 +569,7 @@ async function runTravelAutomation(automation, deps) {
                 for (const card of items.filter((c) => !c.owned)) {
                     const holders = await run('查好友持卡', 'card-holders', () => deps.getTravelCardHolders(card.id));
                     const rows = (holders && holders.holders) || [];
-                    const peer = peers.find((uid) => rows.some((r) => String(r.uid) === uid && number(r.count) > 0 && number(r.valid) === 1));
+                    const peer = peers.find((uid) => rows.some((r) => String(r.uid) === uid && number(r.count) > 1 && number(r.valid) === 1));
                     if (!peer) continue;
                     const r = await run('索要明信片', 'card-request', () => deps.requestTravelCard(peer, card.id));
                     if (r) { summary.cards++; tlog(`已向 ${peer} 索要缺卡「${card.name || card.id}」`, 'success', { action: 'card-request' }); }
