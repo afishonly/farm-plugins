@@ -124,7 +124,8 @@ function isFastCarInvite(invite) {
  * 大号没上车。两个都认；其他 state（已处理/过期/已同行等，语义未实测）
  * 不接，但打日志带 state/uid/durationSec，方便以后对号入座。
  */
-const RECEIVED_INVITE_PENDING_STATES = [1, 4];
+// 邀请 state 是车主行程状态（实测 1/3/4），上车 companion_flag 必须填这个 state，填 1 会报邀请失效。
+const RECEIVED_INVITE_PENDING_STATES = [1, 3, 4];
 function isPendingReceivedInvite(invite) {
     return RECEIVED_INVITE_PENDING_STATES.includes(number(invite && invite.state));
 }
@@ -934,7 +935,7 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
             foodCount: 1,
             toyCount: 1,
             companionUid: candidate.uid,
-            companionFlag: 1,
+            companionFlag: number(candidate.state) || 1,
             inviteCode: candidate.inviteCode,
         }));
         if (trip) break;

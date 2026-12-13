@@ -3,12 +3,12 @@
     {
       "id": "pet-travel",
       "name": "川蜀纪行·宠物旅行",
-      "version": "1.2.11",
-      "package": "packages/pet-travel-1.2.11.tar.gz",
-      "sha256": "18adbb92afea8d058a2ef0a413832869dccf1f55f41edb1b1abbaa4e37a043a9",
-      "size": 50725,
+      "version": "1.2.12",
+      "package": "packages/pet-travel-1.2.12.tar.gz",
+      "sha256": "1f57e7f981799365e38414ad0ac47490e7ee0b9610b7cc6d7f00b7e41566fa56",
+      "size": 50806,
       "notes": "2026-12-11 17:00 至 2027-01-09 23:59",
-      "publishedAt": 1797129314080
+      "publishedAt": 1797129733123
     },
     {
       "id": "solar-calendar",
