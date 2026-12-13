@@ -802,6 +802,13 @@ describe('同游联动', () => {
         assert.equal(isPendingReceivedInvite({ state: 1 }), true);
         assert.equal(isPendingReceivedInvite({ state: 4 }), true);
         assert.equal(isPendingReceivedInvite({ state: 3 }), true);
+        // state 是车主行程状态，2026-12-13 实测 8、9 也可上车；不再白名单过滤，
+        // 没见过的新 state（如 10）也认，state=0/缺失才不认。
+        assert.equal(isPendingReceivedInvite({ state: 8 }), true);
+        assert.equal(isPendingReceivedInvite({ state: 9 }), true);
+        assert.equal(isPendingReceivedInvite({ state: 10 }), true);
+        assert.equal(isPendingReceivedInvite({ state: 0 }), false);
+        assert.equal(isPendingReceivedInvite({}), false);
         const state = baseState({
             invites: { sent: [], received: [{ state: 4, uid: '111', nickname: '属于', durationSec: 13248, field6: 3600, inviteCode: 'code-4' }] },
         });

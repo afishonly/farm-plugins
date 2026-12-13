@@ -119,13 +119,13 @@ function isFastCarInvite(invite) {
 }
 
 /**
- * 收到的邀请待处理状态：抓包实测 state=1，2026-12-13 大号实测收到小号
- * 邀请 state=4（属于邀大号，durationSec=13248），旧逻辑只认 1 把它过滤了、
- * 大号没上车。两个都认；其他 state（已处理/过期/已同行等，语义未实测）
- * 不接，但打日志带 state/uid/durationSec，方便以后对号入座。
+ * 收到的邀请 state 是车主行程状态，不是待处理标记：2026-12-13 实测
+ * 1/3/4/8/9 都是可上车的邀请，白名单逐个加已经漏了三次（4、8、9）。
+ * received 列表里出现的邀请一律视为待处理，不再按 state 过滤；
+ * 上车 companion_flag 必须原样填这个 state，填 1 会报邀请失效。
+ * 失效邀请由服务端拒绝后逐张试下一张，白名单/时长/55 分钟上车点
+ * 等其他过滤条件不变。
  */
-// 邀请 state 是车主行程状态（实测 1/3/4），上车 companion_flag 必须填这个 state，填 1 会报邀请失效。
-const RECEIVED_INVITE_PENDING_STATES = [1, 3, 4, 8, 9];
 // 用户定：小号发车 55 分钟后大号上车（同游窗口出发后 1 小时），不抢早。
 // 按发车 elapsed 算，不按倒计时（各种 buff 会缩进旅行时间，倒计时不准）。
 // field6 = 邀请已等待秒数 ≈ 发车后秒数。
@@ -159,7 +159,7 @@ function inviteRemainingSec(invite) {
     return duration > 0 ? duration - elapsed : 0;
 }
 function isPendingReceivedInvite(invite) {
-    return RECEIVED_INVITE_PENDING_STATES.includes(number(invite && invite.state));
+    return number(invite && invite.state) > 0;
 }
 
 /**
@@ -945,7 +945,7 @@ async function runInviter(automation, deps, initialState, ctx) {
 async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, hour) {
     const { summary, tlog, skip, run } = ctx;
     // 白名单为空 = 谁的车都接，但只接比熊/护主犬的车：邀请不带狗种，
-    // 按整段时长判断，超过 3h50m 的不接。待处理状态认实测的 1 和 4。
+    // 按整段时长判断，超过 3h50m 的不接。state 是车主行程状态，不按 state 过滤。
     const allReceived = (state && state.invites && state.invites.received) || [];
     const rejectReason = (row) => {
         if (!isPendingReceivedInvite(row)) return `state=${number(row.state)} 非待处理`;
