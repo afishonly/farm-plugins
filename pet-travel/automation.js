@@ -125,7 +125,7 @@ function isFastCarInvite(invite) {
  * 不接，但打日志带 state/uid/durationSec，方便以后对号入座。
  */
 // 邀请 state 是车主行程状态（实测 1/3/4），上车 companion_flag 必须填这个 state，填 1 会报邀请失效。
-const RECEIVED_INVITE_PENDING_STATES = [1, 3, 4, 8];
+const RECEIVED_INVITE_PENDING_STATES = [1, 3, 4, 8, 9];
 // 用户定：小号发车 55 分钟后大号上车（同游窗口出发后 1 小时），不抢早。
 // 按发车 elapsed 算，不按倒计时（各种 buff 会缩进旅行时间，倒计时不准）。
 // field6 = 邀请已等待秒数 ≈ 发车后秒数。
