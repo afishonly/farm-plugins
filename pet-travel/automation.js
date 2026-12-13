@@ -562,12 +562,13 @@ async function runTravelAutomation(automation, deps) {
                     const candidates = peers.filter((uid) => !rows.some((r) => String(r.uid) === uid));
                     for (const peer of candidates) {
                         if (giveLeft <= 0) break;
-                        const r = await run('赠送重复明信片', 'card-gift', () => deps.giftTravelCard(peer, card.id));
+                        const r = await deps.giftTravelCard(peer, card.id).catch(() => null);
                         if (r) { summary.cards++; giveLeft--; countOf.set(String(card.id), countOf.get(String(card.id)) - 1); tlog(`已赠重复明信片「${card.name || card.id}」给 ${peer}`, 'success', { action: 'card-gift' }); await pause(STEP_SPACER_MS); break; }
                     }
                 }
             }
-            // 索要缺卡：额度有限，找到第一个白名单持有者就索要。
+            // 索要缺卡：额度有限，找到第一个白名单持有者就索要。每轮最多试 12 次防刷接口。
+            let askTries = 0;
             if (askLeft > 0 && typeof deps.requestTravelCard === 'function' && typeof deps.getTravelCardHolders === 'function') {
                 for (const card of items.filter((c) => !c.owned)) {
                     const holders = await run('查好友持卡', 'card-holders', () => deps.getTravelCardHolders(card.id));
@@ -576,7 +577,8 @@ async function runTravelAutomation(automation, deps) {
                     const candidates = peers.filter((uid) => rows.some((r) => String(r.uid) === uid));
                     let asked = false;
                     for (const peer of candidates) {
-                        const r = await run('索要明信片', 'card-request', () => deps.requestTravelCard(peer, card.id));
+                        if (++askTries > 12) break;
+                        const r = await deps.requestTravelCard(peer, card.id).catch(() => null);
                         if (r) { summary.cards++; tlog(`已向 ${peer} 索要缺卡「${card.name || card.id}」`, 'success', { action: 'card-request' }); asked = true; break; }
                     }
                     if (asked) break;
