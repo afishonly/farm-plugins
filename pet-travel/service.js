@@ -426,6 +426,10 @@ function createTravelService(deps = {}) {
             cities: (catalog.cities || []).map((city) => cityDto(city, owned, visitedCities)),
             diaries,
             collection: collectionDto(data, owned, bookOwned),
+            cards: (catalog.cards || []).map((c) => ({
+                id: str(c.id), name: c.name || '', rarity: num(c.rarity),
+                owned: owned.has(str(c.id)), count: bookOwned.get(str(c.id)) || 0,
+            })),
             letters: ((data && data.letters) || []).map((letter) => {
                 const letterRow = (catalog.letters || []).find((l) => num(l.letter_id) === num(letter.letter_id));
                 return {

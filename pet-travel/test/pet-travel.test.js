@@ -452,10 +452,10 @@ describe('自动化一轮', () => {
         const { deps } = mockDeps({
             state: {
                 settlePending: false, trip: { remainingSec: 3600, traveling: true }, letters: [], dogs: [], foods: [], toys: [],
-                collection: { items: [
+                cards: [
                     { id: '1700001', name: '茶馆', owned: true, count: 2 },
                     { id: '1700002', name: '熊猫', owned: false, count: 0 },
-                ] },
+                ],
             },
             deps: {
                 getTravelCardInbox: async () => [

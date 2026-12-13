@@ -535,7 +535,7 @@ async function runTravelAutomation(automation, deps) {
         const targets = parseUidList(automation.travel_companion_target_uid);
         const peers = [...new Set([...whitelist, ...targets])];
         if (peers.length) {
-            const items = ((state && state.collection && state.collection.items) || []);
+            const items = ((state && state.cards) || []);
             const countOf = new Map(items.map((c) => [String(c.id), number(c.count)]));
             const inbox = await run('读取明信片收件箱', 'card-inbox', () => deps.getTravelCardInbox());
             for (const msg of inbox || []) {
