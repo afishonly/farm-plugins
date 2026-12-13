@@ -702,7 +702,7 @@ describe('同游联动', () => {
         assert.equal(place[1].inviteCode, 'code-1');
     });
 
-    it('蹭车方 21 点：护主犬排除改派柯基，护主犬回看护位', async () => {
+    it('蹭车方 21 点：照常接车', async () => {
         const state = baseState({
             invites: { sent: [], received: [{ state: 1, uid: '222', nickname: '小号2', durationSec: 11952, field6: 3600, inviteCode: 'code-2' }] },
         });
@@ -711,7 +711,6 @@ describe('同游联动', () => {
         assert.equal(summary.companion, 1);
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
         assert.equal(place[1].dogId, '90011');
-        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'deploy' && c[1] === '90021'));
     });
 
     it('蹭车方：非白名单邀请不接', async () => {
@@ -740,14 +739,14 @@ describe('同游联动', () => {
         assert.equal(calls.length, 0);
     });
 
-    it('pickRiderDog：比熊永不选，护主犬 20 点后不选', () => {
+    it('pickRiderDog：比熊永不选，护主犬夜间可派', () => {
         const state = baseState();
         assert.equal(pickRiderDog(state, 15).name, '护主犬');
-        assert.equal(pickRiderDog(state, 20).name, '柯基');
-        assert.equal(pickRiderDog(state, 23).name, '柯基');
+        assert.equal(pickRiderDog(state, 20).name, '护主犬');
+        assert.equal(pickRiderDog(state, 23).name, '护主犬');
     });
 
-    it('双角色大号：护主犬好了出发邀全部小号，20 点后不出发', async () => {
+    it('双角色大号：护主犬好了出发邀全部小号，夜间也出发', async () => {
         const bothAuto = {
             travel_auto_enabled: true,
             travel_auto_start_trip: true,
@@ -769,8 +768,8 @@ describe('同游联动', () => {
 
         const night = mockCompanionDeps(baseState(), NOW_21);
         const nightSummary = await runTravelAutomation(bothAuto, night.deps);
-        assert.equal(nightSummary.trip, 0);
-        assert.equal(nightSummary.invited, 0);
+        assert.equal(nightSummary.trip, 1);
+        assert.equal(nightSummary.invited, 3);
     });
 
     it('无白名单：只接 3 小时 50 分内的比熊/护主车；接车优先柯基', async () => {

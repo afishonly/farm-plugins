@@ -349,7 +349,7 @@ function pickRiderDog(state, hour, options = {}) {
     const usable = (dog, allowBichon) => {
         if (!canTravel(dog)) return false;
         if (dog.name === BICHON_NAME && !allowBichon) return false;
-        if (dog.name === GUARD_DOG_NAME && (hour >= GUARD_LOCK_HOUR || dog.guarding === true)) return false;
+        if (dog.name === GUARD_DOG_NAME && dog.guarding === true) return false;
         return true;
     };
     const ranked = rankTravelDogs(state && state.dogs);
@@ -834,10 +834,6 @@ async function runInviter(automation, deps, initialState, ctx) {
         skip('settle-pending', '游历结算待领取，先结算再出发');
         return false;
     }
-    if (departDogName === GUARD_DOG_NAME && hour >= GUARD_LOCK_HOUR) {
-        skip('guard-locked', '20 点后护主犬不出发，等待轮换');
-        return false;
-    }
     try { state = await refresh(); } catch (error) {
         summary.errors++;
         tlog(`出发前刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
@@ -1061,7 +1057,7 @@ async function runBoth(automation, deps, initialState, ctx) {
     const whitelist = parseUidList(automation.travel_companion_whitelist);
     const hour = beijingHour(ctx.serverTimeSec());
     // both 里只有大号（depart_first）是排班的 rider，小号 both 不写。
-    if (automation.travel_companion_depart_first === true) publishRiderState(deps, state, ctx);
+    if (automation.travel_companion_depart_dog === 'guard') publishRiderState(deps, state, ctx);
 
     if (isTraveling(state)) {
         await runInviter(automation, deps, state, ctx);
@@ -1125,14 +1121,6 @@ async function runRider(automation, deps, initialState, ctx) {
         }
     }
 
-    if (hour >= GUARD_LOCK_HOUR) {
-        try { state = await refresh(); } catch (error) {
-            summary.errors++;
-            tlog(`护主犬回位前刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
-            return;
-        }
-        if (state) await ensureGuardDogHome(deps, state, ctx);
-    }
 }
 
 // ---- worker 侧组装：把宿主的真实服务接进旅行服务 ----
