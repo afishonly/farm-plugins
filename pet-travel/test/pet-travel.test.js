@@ -710,7 +710,7 @@ describe('同游联动', () => {
         const summary = await runTravelAutomation(riderAuto, deps);
         assert.equal(summary.companion, 1);
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
-        assert.equal(place[1].dogId, '90011');
+        assert.equal(place[1].dogId, '90021');
     });
 
     it('蹭车方：非白名单邀请不接', async () => {
