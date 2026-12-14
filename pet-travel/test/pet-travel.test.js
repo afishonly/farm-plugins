@@ -3,7 +3,7 @@
  * 跑：npm test（node --test pet-travel/test/）。
  *
  * 夹具来源：2026-12-11 WebSocket 抓包实测值（见 proto/*.proto 的注释）。
- *   - SendInvite 的 uid varint：假 uid 1000000001 编成 8194ebdc03。
+ *   - SendInvite 的 uid varint：94cc8ae003 = 1006806548。
  *   - PlaceItem 单人出发：抓包 28B（含显式写的默认值 field 4/5/6）；
  *     protobufjs 会省略默认值（0 / ""），编出来是 22B，语义相同。
  *   - ClaimLetter 请求 {letter_state:1} = 2B（08 01）。
@@ -21,10 +21,8 @@ const { encodeVarintBytes, decodeVarintBytes } = require('../travel-client');
 const { createTravelService, settleIsPending, ACTIVITY_BEGIN, ACTIVITY_END } = require('../service');
 const {
     runTravelAutomation,
+    buildSeamlessStore,
     resolveAccountId,
-    resolveTravelConfig,
-    resolveTravelInviteTargets,
-    checkTravelConfig,
     isTravelAutomationEnabled,
     isActivityActive,
     rankTravelDogs,
@@ -32,10 +30,18 @@ const {
     canGuard,
     pickTravelFood,
     pickTravelToy,
+    pickRiderDog,
+    companionRole,
     parseUidList,
+    beijingHour,
     isTraveling,
+    isFastCarInvite,
     isPendingReceivedInvite,
     sortReceivedInvites,
+    checkCompanionConfig,
+    resolveDepartDogName,
+    recordCarSpecies,
+    carSpecies,
 } = require('../automation');
 
 const PROTO_DIR = path.join(__dirname, '..', 'proto');
@@ -49,9 +55,9 @@ function loadRoot() {
 }
 
 describe('协议编解码（抓包实测值）', () => {
-    it('SendInvite 的 uid 是 bytes 里手工塞的 varint：假 uid 1000000001 = 8194ebdc03', () => {
-        assert.equal(encodeVarintBytes(1000000001).toString('hex'), '8194ebdc03');
-        assert.equal(decodeVarintBytes(Buffer.from('8194ebdc03', 'hex')), '1000000001');
+    it('SendInvite 的 uid 是 bytes 里手工塞的 varint：94cc8ae003 = 1006806548', () => {
+        assert.equal(encodeVarintBytes(1006806548).toString('hex'), '94cc8ae003');
+        assert.equal(decodeVarintBytes(Buffer.from('94cc8ae003', 'hex')), '1006806548');
         assert.equal(encodeVarintBytes(0).toString('hex'), '00');
         assert.equal(decodeVarintBytes(Buffer.from('00', 'hex')), '0');
     });
@@ -140,18 +146,10 @@ describe('活动有效期', () => {
         assert.equal(isActivityActive(ACTIVITY_END), true);
         assert.equal(isActivityActive(ACTIVITY_END + 1), false);
     });
-    it('自动化启用判定：主开关默认关、子开关默认开', () => {
+    it('自动化总开关未开时不启用', () => {
         assert.equal(isTravelAutomationEnabled({}), false);
-        // 只开主开关：子开关缺失按默认开，启用。
-        assert.equal(isTravelAutomationEnabled({ travel_auto_enabled: true }), true);
-        // 子开关全部显式关：不启用。
-        assert.equal(isTravelAutomationEnabled({
-            travel_auto_enabled: true,
-            travel_auto_claim_letter: false, travel_auto_claim_settle: false,
-            travel_auto_claim_pass: false, travel_auto_claim_initial: false,
-            travel_auto_claim_card: false, travel_auto_start_trip: false,
-            travel_auto_invite: false, travel_auto_accept_invite: false,
-        }), false);
+        assert.equal(isTravelAutomationEnabled({ travel_auto_enabled: true }), false);
+        assert.equal(isTravelAutomationEnabled({ travel_auto_enabled: true, travel_auto_claim_letter: true }), true);
     });
 });
 
@@ -173,7 +171,7 @@ function fixtureTravelData() {
             { entry_id: 30004, food_id: 8010014, unlocked: 1, tier: { field_1: 4, field_2: 1 } },
         ],
         letters: [{ state: 1, letter_id: 5, created_at: 1796978433, rewards: [{ id: 1005, count: 20 }], dog_id: 90003, begin_time: 1796972487 }],
-        companions: [{ uid: 1000000001, nickname: '好友甲', avatar: '', flag: 1 }],
+        companions: [{ uid: 1224669173, nickname: '非仙', avatar: '', flag: 1 }],
         invite_code: 'test-uuid',
     };
 }
@@ -221,7 +219,7 @@ describe('服务层状态归一化', () => {
         assert.equal(state.letters[0].state, 1);
         assert.equal(state.letters[0].rewards[0].name, '金豆豆');
         assert.equal(state.companionCount, 1);
-        assert.equal(state.companions[0].nickname, '好友甲');
+        assert.equal(state.companions[0].nickname, '非仙');
         assert.equal(state.cardChipCount, 5);
         assert.equal(state.collection.owned, 1);
         assert.equal(state.collection.total, 40);
@@ -290,7 +288,7 @@ describe('服务层状态归一化', () => {
         const svc = fixtureService({
             client: {
                 listSentInvites: async () => ({
-                    invites: [{ friend: { uid: 111, nickname: '好友甲' }, pending: 1, state: 1 }],
+                    invites: [{ friend: { uid: 111, nickname: '小号' }, pending: 1, state: 1 }],
                     total: 1,
                 }),
             },
@@ -326,7 +324,7 @@ describe('自动化决策', () => {
         assert.equal(canTravel({ unlocked: true, state: 2, busy: true }), false);
         assert.equal(canTravel({ unlocked: true, state: 3, resting: true, restRemainingSec: 100 }), false);
         assert.equal(canTravel({ unlocked: true, state: 0, restRemainingSec: 60 }), false);
-        // 休息倒计时走完但 state 仍停在 3（实测）：已歇够，可出游
+        // 休息倒计时走完但 state 仍停在 3（失忆1比熊实测）：已歇够，可出游
         assert.equal(canTravel({ unlocked: true, state: 3, resting: true, restRemainingSec: 0, restEndTime: 1797084488 }), true);
         // state=3 且无休息结束时间戳：无法确认歇够，仍不出游
         assert.equal(canTravel({ unlocked: true, state: 3, resting: true, restRemainingSec: 0 }), false);
@@ -476,33 +474,13 @@ describe('自动化一轮', () => {
             },
         });
         const summary = await runTravelAutomation({
-            travel_auto_enabled: true, travel_auto_claim_letter: true,
-            travel_auto_claim_card: true, travel_auto_invite_uids: '111',
+            travel_auto_enabled: true, travel_auto_claim_letter: true, travel_companion_whitelist: '111',
         }, deps);
         assert.equal(summary.cards, 3);
         assert.deepEqual(calls, [['claim', 'm1'], ['agree', 'm2'], ['request', '111', '1700002']]);
     });
 
-    it('明信片社交：claim_card 关着时整段不跑', async () => {
-        let inboxReads = 0;
-        const { deps } = mockDeps({
-            state: {
-                settlePending: false, trip: { remainingSec: 3600, traveling: true }, letters: [], dogs: [], foods: [], toys: [],
-                cards: [{ id: '1700001', name: '茶馆', owned: true, count: 2 }],
-            },
-            deps: {
-                getTravelCardInbox: async () => { inboxReads++; return []; },
-            },
-        });
-        const summary = await runTravelAutomation({
-            travel_auto_enabled: true, travel_auto_claim_letter: true,
-            travel_auto_claim_card: false, travel_auto_invite_uids: '111',
-        }, deps);
-        assert.equal(summary.cards, 0);
-        assert.equal(inboxReads, 0);
-    });
-
-    it('明信片互送：登记并集里的人也能互赠（自己名单只有一人）', async () => {
+    it('明信片互送：登记并集里的小号也能互赠（同游白名单只有大号）', async () => {
         const calls = [];
         const { deps } = mockDeps({
             state: {
@@ -511,59 +489,19 @@ describe('自动化一轮', () => {
             },
             deps: {
                 accountId: '6',
-                cardPeers: { register: () => ['1000000001', '1000000002', '1000000003'] },
+                cardPeers: { register: () => ['1032734162', '1218757083', '1242986591'] },
                 getTravelCardInbox: async () => [],
                 getTravelCardQuota: async () => ({ giveLeft: 3, askLeft: 1 }),
-                // 名单里的甲、登记并集里的乙都有变脸，丙没这张
-                getTravelCardHolders: async () => ({ holders: [{ uid: '1000000001', count: 1 }, { uid: '1000000002', count: 1 }] }),
+                // 大号和心失忆都有变脸，属于没这张
+                getTravelCardHolders: async () => ({ holders: [{ uid: '1032734162', count: 1 }, { uid: '1218757083', count: 1 }] }),
                 giftTravelCard: async (uid, cardId) => { calls.push(['gift', uid, cardId]); return { ok: true }; },
             },
         });
         const summary = await runTravelAutomation({
-            travel_auto_enabled: true, travel_auto_claim_letter: true,
-            travel_auto_claim_card: true, travel_auto_invite_uids: '1000000001',
+            travel_auto_enabled: true, travel_auto_claim_letter: true, travel_companion_target_uid: '1032734162',
         }, deps);
         assert.equal(summary.cards, 1);
-        assert.deepEqual(calls, [['gift', '1000000003', '1700001']]);
-    });
-
-    it('初始道具：开关开且宿主提供能力时每轮尝试，成功计数', async () => {
-        let claims = 0;
-        const { deps } = mockDeps({
-            deps: { claimTravelInitialItem: async () => { claims++; return { ok: true }; } },
-        });
-        const summary = await runTravelAutomation({
-            travel_auto_enabled: true, travel_auto_claim_initial: true,
-            travel_auto_claim_letter: false, travel_auto_claim_settle: false,
-            travel_auto_claim_pass: false, travel_auto_claim_card: false,
-            travel_auto_start_trip: false,
-        }, deps);
-        assert.equal(claims, 1);
-        assert.equal(summary.initial, 1);
-        assert.equal(summary.errors, 0);
-    });
-
-    it('初始道具：已领过报错静默不计异常；开关关/能力缺失不调用', async () => {
-        let claims = 0;
-        const failing = mockDeps({
-            deps: { claimTravelInitialItem: async () => { claims++; throw new Error('已领取'); } },
-        });
-        const base = {
-            travel_auto_enabled: true, travel_auto_claim_letter: false,
-            travel_auto_claim_settle: false, travel_auto_claim_pass: false,
-            travel_auto_claim_card: false, travel_auto_start_trip: false,
-        };
-        const summary = await runTravelAutomation({ ...base, travel_auto_claim_initial: true }, failing.deps);
-        assert.equal(claims, 1);
-        assert.equal(summary.initial, 0);
-        assert.equal(summary.errors, 0);
-        await runTravelAutomation({ ...base, travel_auto_claim_initial: false }, failing.deps);
-        assert.equal(claims, 1);
-        // 能力缺失（mockDeps 默认不提供）跳过不报错。
-        const noApi = mockDeps();
-        const summary2 = await runTravelAutomation({ ...base, travel_auto_claim_initial: true }, noApi.deps);
-        assert.equal(summary2.initial, 0);
-        assert.equal(summary2.errors, 0);
+        assert.deepEqual(calls, [['gift', '1242986591', '1700001']]);
     });
 
     it('总开关未开：整轮跳过', async () => {
@@ -585,9 +523,10 @@ describe('自动化一轮', () => {
     });
 });
 
-describe('同游（通用版）', () => {
-    // 2026-12-12 北京时间 15:00（活动期内）。uid 均为假 uid。
-    const NOW = Date.UTC(2026, 11, 12, 7, 0, 0) / 1000;
+describe('同游联动', () => {
+    // 2026-12-12 北京时间 15:00 / 21:00（活动期内）。
+    const NOW_15 = Date.UTC(2026, 11, 12, 7, 0, 0) / 1000;
+    const NOW_21 = Date.UTC(2026, 11, 12, 13, 0, 0) / 1000;
 
     function dog(id, name, speed, extra = {}) {
         return { id, name, unlocked: true, state: 0, speed, speedBonus: speed / 100, ...extra };
@@ -615,7 +554,7 @@ describe('同游（通用版）', () => {
             ...overrides,
         };
     }
-    function mockTravelDeps(state, nowSec = NOW) {
+    function mockCompanionDeps(state, nowSec) {
         const calls = [];
         let current = state;
         const deps = {
@@ -633,347 +572,392 @@ describe('同游（通用版）', () => {
                 return { ok: true };
             },
             placeTravelItem: async (input) => { calls.push(['place', input]); return { ok: true }; },
-            withdrawTravelDog: async () => {
-                calls.push('withdraw');
-                current = {
-                    ...current, guardDogId: '',
-                    dogs: current.dogs.map((d) => ({ ...d, guarding: false })),
-                };
-                return { ok: true };
-            },
-            deployTravelDog: async (dogId) => {
-                calls.push(['deploy', dogId]);
-                current = { ...current, guardDogId: String(dogId) };
-                return { ok: true };
-            },
+            withdrawTravelDog: async () => { calls.push('withdraw'); return { ok: true }; },
+            deployTravelDog: async (dogId) => { calls.push(['deploy', dogId]); return { ok: true }; },
             sendTravelInvite: async (uid) => { calls.push(['invite', uid]); return { ok: true, expireMinutes: 30 }; },
             getServerTimeSec: () => nowSec,
+            scheduleTravelTick: (ms, label) => { calls.push(['schedule', ms, label]); },
             log: () => {},
             sleep: async () => {},
         };
         return { deps, calls };
     }
-    const inviteAuto = {
+    const inviterAuto = {
         travel_auto_enabled: true,
         travel_auto_start_trip: true,
         travel_auto_buy_food: true,
         travel_auto_buy_allow_gold: true,
-        travel_auto_invite: true,
-        travel_auto_invite_uids: '1000000001',
+        travel_companion_role: 'inviter',
+        travel_companion_target_uid: '1006806548',
     };
-    const acceptAuto = {
+    const riderAuto = {
         travel_auto_enabled: true,
-        travel_auto_start_trip: true,
+        travel_auto_claim_settle: true,
         travel_auto_buy_food: true,
         travel_auto_buy_allow_gold: true,
-        travel_auto_accept_invite: true,
-        travel_auto_accept_uids: '111,222',
+        travel_companion_role: 'rider',
+        travel_companion_whitelist: '111,222',
     };
 
-    it('parseUidList 去重；resolveTravelConfig 子开关默认值与显式值', () => {
-        assert.deepEqual(parseUidList('111, 222，111'), ['111', '222']);
-        const resolved = resolveTravelConfig({});
-        assert.equal(resolved.travel_auto_claim_letter, true);
-        assert.equal(resolved.travel_auto_claim_initial, true);
-        assert.equal(resolved.travel_auto_claim_card, true);
-        assert.equal(resolved.travel_auto_buy_allow_gold, true);
-        assert.equal(resolved.travel_auto_buy_allow_coupon, false);
-        assert.equal(resolved.travel_auto_buy_allow_diamond, false);
-        assert.equal(resolved.travel_auto_invite, false);
-        assert.equal(resolved.travel_auto_accept_invite, false);
-        assert.equal(resolveTravelConfig({ travel_auto_claim_letter: false }).travel_auto_claim_letter, false);
+    it('beijingHour / parseUidList / companionRole 基础判定', () => {
+        assert.equal(beijingHour(NOW_15), 15);
+        assert.equal(beijingHour(NOW_21), 21);
+        assert.deepEqual(parseUidList('111, 222，333'), ['111', '222', '333']);
+        assert.equal(companionRole({ travel_companion_role: 'rider' }), 'rider');
+        assert.equal(companionRole({ travel_companion_role: 'x' }), 'none');
+        assert.equal(isTravelAutomationEnabled({ travel_auto_enabled: true, travel_companion_role: 'inviter' }), true);
+    });
+
+    it('排班 hold：大号在路上时留车等结束前55分钟，名额满也不单人发', async () => {
+        const riderEnd = NOW_15 + 70 * 60;
+        const store = { claims: [],
+            read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
+            claim: (end, id) => { if (store.claims.includes(id)) return true; if (store.claims.length >= 2) return false; store.claims.push(id); return true; } };
+        for (const id of ['a','b']) {
+            const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+            deps.seamless = store; deps.accountId = id;
+            const summary = await runTravelAutomation(inviterAuto, deps);
+            assert.equal(summary.trip, 0);
+            assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'schedule'));
+        }
+        // 名额满的 c 没到发车点同样 hold，不许放行单人跑（2026-12-14 用户定）。
+        const { deps } = mockCompanionDeps(baseState(), NOW_15);
+        deps.seamless = store; deps.accountId = 'c';
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+    });
+
+    it('排班 hold 回归：发车点还差2小时多也 hold，不因等待太久放行', async () => {
+        // 2026-12-14 属于实况：大号约14:01结束、发车点约13:06，
+        // 10:50 比熊歇够时离发车点还有2小时多，旧逻辑只 hold 75 分钟内
+        // 的排班，直接放行单人出发，下一环赶不上1小时邀请窗口。
+        const riderEnd = NOW_15 + 3 * 3600 + 11 * 60;
+        const store = { claims: [],
+            read: () => ({ riderEnd, updatedAt: NOW_15 - 3600, claims: store.claims }),
+            claim: (end, id) => { if (!store.claims.includes(id)) store.claims.push(id); return true; } };
+        const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+        deps.seamless = store; deps.accountId = '8';
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+        assert.ok(!calls.some((c) => Array.isArray(c) && c[0] === 'place'));
+    });
+
+    it('排班 hold：到发车点占到名额才发车，没名额顺延', async () => {
+        const riderEnd = NOW_15 + 55 * 60; // 正好发车点
+        const store = { claims: ['a'],
+            read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
+            claim: (end, id) => { if (store.claims.includes(id)) return true; if (store.claims.length >= 1) return false; store.claims.push(id); return true; } };
+        const holder = mockCompanionDeps(baseState(), NOW_15);
+        holder.deps.seamless = store; holder.deps.accountId = 'a';
+        assert.equal((await runTravelAutomation(inviterAuto, holder.deps)).trip, 1);
+        const waiter = mockCompanionDeps(baseState(), NOW_15);
+        waiter.deps.seamless = store; waiter.deps.accountId = 'c';
+        assert.equal((await runTravelAutomation(inviterAuto, waiter.deps)).trip, 0);
+    });
+
+    it('排班 hold：比熊发车点前歇不够释放名额且不出发', async () => {
+        const riderEnd = NOW_15 + 70 * 60;
+        const released = [];
+        const store = { claims: ['8'],
+            read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
+            claim: () => { throw new Error('歇不够不应 claim'); },
+            release: (end, id) => released.push([end, id]) };
+        const state = baseState();
+        state.dogs = state.dogs.map((d) => d.name === '比熊犬'
+            ? { ...d, state: 3, restRemainingSec: 90 * 60 } : d);
+        const { deps } = mockCompanionDeps(state, NOW_15);
+        deps.seamless = store; deps.accountId = '8';
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+        assert.deepEqual(released, [[riderEnd, '8']]);
+    });
+
+    it('无缝排班：rider 大号旅行中把结束时间写进共享文件，邀请方不写', async () => {
+        const riderEnd = NOW_15 + 70 * 60;
+        const writes = [];
+        const store = { read: () => null, claim: () => false,
+            writeRider: (end, now) => writes.push([end, now]) };
+        const traveling = baseState({ trip: { remainingSec: 70 * 60, traveling: true, endTime: riderEnd } });
+        const rider = mockCompanionDeps(traveling, NOW_15);
+        rider.deps.seamless = store;
+        await runTravelAutomation(riderAuto, rider.deps);
+        assert.deepEqual(writes, [[riderEnd, NOW_15]]);
+        const inviter = mockCompanionDeps(baseState(), NOW_15);
+        inviter.deps.seamless = store; inviter.deps.accountId = 'a';
+        await runTravelAutomation(inviterAuto, inviter.deps);
+        assert.equal(writes.length, 1);
+    });
+
+    it('无缝排班回归：身份从 ctx.env.accountId 读，空身份不占名额，搭车轮只留1个', () => {
+        // 2026-12-13 实况：插件读 ctx.accountId（宿主没注入）全员空身份，
+        // claims=[""] 后 5 个小号全判已占名额，一起 hold 到发车点同时发车。
         assert.equal(resolveAccountId({ env: { accountId: () => '8' } }), '8');
         assert.equal(resolveAccountId({}), '');
+        const fs = require('node:fs');
+        const os = require('node:os');
+        const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seamless-')), 'rider.json');
+        const store = buildSeamlessStore(null, file);
+        const riderEnd = NOW_15 + 70 * 60;
+        store.writeRider(riderEnd, NOW_15, 1); // 搭车轮留1
+        assert.equal(store.claim(riderEnd, ''), false);
+        assert.equal(store.claim(riderEnd, '8'), true);
+        assert.equal(store.claim(riderEnd, '8'), true); // 同号重复 claim 仍是自己的名额
+        assert.equal(store.claim(riderEnd, '9'), false); // 名额满，claim 失败后由排班 hold 顺延、不单人发
+        assert.equal(store.claim(riderEnd, ''), false);
+        store.writeRider(riderEnd + 3600, NOW_15, 2); // 发车轮留2，新一轮清旧 claims
+        assert.equal(store.claim(riderEnd + 3600, '9'), true);
+        assert.equal(store.claim(riderEnd + 3600, '11'), true);
+        assert.equal(store.claim(riderEnd + 3600, '15'), false);
     });
 
-    it('存量 companion 派生：inviter/rider/both，通用键存在时不派生', () => {
-        const inviter = resolveTravelConfig({
-            travel_companion_role: 'inviter', travel_companion_target_uid: '1000000001',
-        });
-        assert.equal(inviter.travel_auto_invite, true);
-        assert.equal(inviter.travel_auto_invite_uids, '1000000001');
-        assert.equal(inviter.travel_auto_accept_invite, false);
-
-        const rider = resolveTravelConfig({
-            travel_companion_role: 'rider', travel_companion_whitelist: '111,222',
-        });
-        assert.equal(rider.travel_auto_accept_invite, true);
-        assert.equal(rider.travel_auto_accept_uids, '111,222');
-        assert.equal(rider.travel_auto_invite, false);
-
-        const both = resolveTravelConfig({
-            travel_companion_role: 'both',
-            travel_companion_target_uid: '1000000001',
-            travel_companion_whitelist: '111',
-        });
-        assert.equal(both.travel_auto_invite, true);
-        assert.equal(both.travel_auto_accept_invite, true);
-
-        // 通用键明确关闭/空名单：不被存量派生覆盖。
-        const explicitOff = resolveTravelConfig({
-            travel_companion_role: 'inviter', travel_companion_target_uid: '1000000001',
-            travel_auto_invite: false, travel_auto_invite_uids: '',
-        });
-        assert.equal(explicitOff.travel_auto_invite, false);
-        assert.equal(explicitOff.travel_auto_invite_uids, '');
-
-        // role=none 不派生。
-        const none = resolveTravelConfig({
-            travel_companion_role: 'none', travel_companion_target_uid: '1000000001',
-        });
-        assert.equal(none.travel_auto_invite, false);
-    });
-
-    it('resolveTravelInviteTargets：开关关或名单空都安全跳过，绝不退化全部好友', () => {
-        assert.deepEqual(resolveTravelInviteTargets({
-            travel_auto_invite: true, travel_auto_invite_uids: '',
-            travel_auto_accept_invite: true, travel_auto_accept_uids: '',
-        }), { inviteUids: [], acceptUids: [] });
-        assert.deepEqual(resolveTravelInviteTargets({
-            travel_auto_invite: false, travel_auto_invite_uids: '111',
-            travel_auto_accept_invite: false, travel_auto_accept_uids: '222',
-        }), { inviteUids: [], acceptUids: [] });
-        assert.deepEqual(resolveTravelInviteTargets({
-            travel_auto_invite: true, travel_auto_invite_uids: '111,222',
-            travel_auto_accept_invite: true, travel_auto_accept_uids: '333',
-        }), { inviteUids: ['111', '222'], acceptUids: ['333'] });
-    });
-
-    it('出发选狗按旅行加点、不排除比熊；出发后按邀请名单邀请', async () => {
-        const { deps, calls } = mockTravelDeps(baseState());
-        const summary = await runTravelAutomation(inviteAuto, deps);
+    it('邀请方：比熊空闲出发后邀请大号', async () => {
+        const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
         assert.equal(summary.trip, 1);
         assert.equal(summary.invited, 1);
         assert.equal(summary.errors, 0);
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
-        assert.equal(place[1].dogId, '90031'); // 比熊加点最高，不再被排除
-        assert.equal(place[1].foodId, '8010021'); // 高等级食物优先
-        assert.deepEqual(calls.find((c) => Array.isArray(c) && c[0] === 'invite'), ['invite', '1000000001']);
+        assert.equal(place[1].dogId, '90031');
+        assert.deepEqual(calls.find((c) => Array.isArray(c) && c[0] === 'invite'), ['invite', '1006806548']);
     });
 
-    it('邀请开关开但名单空：只出发不邀请任何人', async () => {
-        const { deps, calls } = mockTravelDeps(baseState());
-        const summary = await runTravelAutomation({ ...inviteAuto, travel_auto_invite_uids: '' }, deps);
-        assert.equal(summary.trip, 1);
-        assert.equal(summary.invited, 0);
-        assert.equal(calls.filter((c) => Array.isArray(c) && c[0] === 'invite').length, 0);
-    });
-
-    it('存量 inviter 配置（无通用键）靠派生出发+邀请', async () => {
-        const { deps, calls } = mockTravelDeps(baseState());
-        const summary = await runTravelAutomation({
-            travel_auto_enabled: true, travel_auto_start_trip: true,
-            travel_companion_role: 'inviter', travel_companion_target_uid: '1000000001',
-        }, deps);
-        assert.equal(summary.trip, 1);
-        assert.equal(summary.invited, 1);
-        assert.deepEqual(calls.find((c) => Array.isArray(c) && c[0] === 'invite'), ['invite', '1000000001']);
-    });
-
-    it('通用键明确关闭时存量配置不再邀请', async () => {
-        const { deps, calls } = mockTravelDeps(baseState());
-        const summary = await runTravelAutomation({
-            travel_auto_enabled: true, travel_auto_start_trip: true,
-            travel_companion_role: 'inviter', travel_companion_target_uid: '1000000001',
-            travel_auto_invite: false, travel_auto_invite_uids: '',
-        }, deps);
-        assert.equal(summary.trip, 1);
-        assert.equal(summary.invited, 0);
-        assert.equal(calls.filter((c) => Array.isArray(c) && c[0] === 'invite').length, 0);
-    });
-
-    it('旅行中邀请窗口未关：给名单内未上车的人补发；pending 未满30分钟不重复发', async () => {
-        const traveling = () => {
-            const state = baseState({
-                trip: { remainingSec: 12000, traveling: true, beginTime: NOW - 600 },
-                inviteDeadline: NOW + 3000,
-            });
-            state.dogs = state.dogs.map((d) => (d.name === '比熊犬' ? { ...d, state: 2, busy: true } : d));
-            return state;
-        };
-        const resend = mockTravelDeps(traveling());
-        const summary = await runTravelAutomation(inviteAuto, resend.deps);
-        assert.equal(summary.trip, 0);
-        assert.equal(summary.invited, 1);
-        assert.deepEqual(resend.calls, [['invite', '1000000001']]);
-
-        const pendingState = traveling();
-        pendingState.invites = { sent: [{ uid: '1000000001', state: 1, pending: true }], received: [] };
-        const pending = mockTravelDeps(pendingState);
-        const pendingSummary = await runTravelAutomation(inviteAuto, pending.deps);
-        assert.equal(pendingSummary.invited, 0);
-        assert.equal(pending.calls.length, 0);
-
-        // 出发满 30 分钟后 pending 邀请快过期，补发一张覆盖窗口后半段。
-        const staleState = traveling();
-        staleState.trip = { remainingSec: 10000, traveling: true, beginTime: NOW - 31 * 60 };
-        staleState.inviteDeadline = NOW + 29 * 60;
-        staleState.invites = { sent: [{ uid: '1000000001', state: 1, pending: true }], received: [] };
-        const stale = mockTravelDeps(staleState);
-        const staleSummary = await runTravelAutomation(inviteAuto, stale.deps);
-        assert.equal(staleSummary.invited, 1);
-    });
-
-    it('食物库存为 0 时按货币开关自动购买再出发邀请', async () => {
-        const state = baseState();
-        state.foods = state.foods.map((f) => ({ ...f, owned: 0 }));
-        const { deps, calls } = mockTravelDeps(state);
-        const summary = await runTravelAutomation(inviteAuto, deps);
-        assert.equal(summary.bought, 1);
-        assert.equal(summary.trip, 1);
-        assert.equal(summary.invited, 1);
-        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'buy'));
-    });
-
-    it('settlePending 判 false 但行囊被结算卡住时，兜底领结算再出发；开关关不兜底', async () => {
-        const ok = mockTravelDeps(baseState());
+    it('邀请方：settlePending 判 false 但行囊被结算卡住时，兜底领结算再出发', async () => {
+        const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
         let placeAttempts = 0;
         let settleClaims = 0;
-        ok.deps.placeTravelItem = async (input) => {
+        deps.placeTravelItem = async (input) => {
             placeAttempts++;
             if (placeAttempts === 1) throw new Error('code=1049003 当前不能调整行囊');
-            ok.calls.push(['place', input]);
+            calls.push(['place', input]);
             return { ok: true };
         };
-        ok.deps.claimTravelSettle = async () => { settleClaims++; return { ok: true }; };
+        deps.claimTravelSettle = async () => { settleClaims++; return { ok: true }; };
         const summary = await runTravelAutomation(
-            { ...inviteAuto, travel_auto_claim_settle: true }, ok.deps);
+            { ...inviterAuto, travel_auto_claim_settle: true }, deps);
         assert.equal(settleClaims, 1);
         assert.equal(placeAttempts, 2);
         assert.equal(summary.settle, 1);
         assert.equal(summary.trip, 1);
         assert.equal(summary.invited, 1);
         assert.equal(summary.errors, 0);
-
-        const off = mockTravelDeps(baseState());
-        let offClaims = 0;
-        off.deps.placeTravelItem = async () => { throw new Error('code=1049003 当前不能调整行囊'); };
-        off.deps.claimTravelSettle = async () => { offClaims++; return { ok: true }; };
-        const offSummary = await runTravelAutomation(
-            { ...inviteAuto, travel_auto_claim_settle: false }, off.deps);
-        assert.equal(offClaims, 0);
-        assert.equal(offSummary.trip, 0);
-        assert.equal(offSummary.errors, 1);
     });
 
-    it('守护换岗出发：最高加点狗守护中先收回，出发后另一只接替看护', async () => {
-        const state = baseState({ guardDogId: '90031' });
-        state.dogs = state.dogs.map((d) => (d.name === '比熊犬' ? { ...d, guarding: true } : d));
-        const { deps, calls } = mockTravelDeps(state);
-        const summary = await runTravelAutomation(inviteAuto, deps);
+    it('邀请方：自动领结算开关关着时行囊被卡不兜底领取', async () => {
+        const { deps } = mockCompanionDeps(baseState(), NOW_15);
+        let settleClaims = 0;
+        deps.placeTravelItem = async () => { throw new Error('code=1049003 当前不能调整行囊'); };
+        deps.claimTravelSettle = async () => { settleClaims++; return { ok: true }; };
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(settleClaims, 0);
+        assert.equal(summary.trip, 0);
+        assert.equal(summary.errors, 1);
+    });
+
+    it('邀请方：食物库存为 0 时自动购买再出发邀请', async () => {
+        const state = baseState();
+        state.foods = state.foods.map((f) => ({ ...f, owned: 0 }));
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.bought, 1);
+        assert.equal(summary.trip, 1);
+        assert.equal(summary.invited, 1);
+        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'buy'));
+    });
+
+    it('邀请方小号没护主犬：比熊出发后看护位空着，补一只空闲狗看护', async () => {
+        const state = baseState({ guardDogId: '' });
+        state.dogs = state.dogs.filter((d) => d.name !== '护主犬');
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
         assert.equal(summary.trip, 1);
         assert.equal(summary.guard, 1);
-        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
-        assert.equal(place[1].dogId, '90031');
-        assert.ok(calls.includes('withdraw'));
-        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'deploy' && c[1] === '90021'));
+        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'deploy' && c[1] === '90011'));
     });
 
-    it('守护换岗关着时不收回守护狗，选次高加点狗出发', async () => {
-        const state = baseState({ guardDogId: '90031' });
-        state.dogs = state.dogs.map((d) => (d.name === '比熊犬' ? { ...d, guarding: true } : d));
-        const { deps, calls } = mockTravelDeps(state);
-        const summary = await runTravelAutomation(
-            { ...inviteAuto, travel_auto_guard_swap: false }, deps);
-        assert.equal(summary.trip, 1);
-        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
-        assert.equal(place[1].dogId, '90021');
-        assert.ok(!calls.includes('withdraw'));
-    });
-
-    it('按接受名单接车：刚发车/慢车也接，选狗不排除比熊，带最便宜食物', async () => {
+    it('邀请方：目标 pending 待响应时不重复发邀请', async () => {
         const state = baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '好友甲', durationSec: 20000, field6: 60, inviteCode: 'code-1' }] },
+            trip: { remainingSec: 12000, traveling: true },
+            inviteDeadline: NOW_15 + 600,
+            invites: { sent: [{ uid: '1006806548', state: 1, pending: true }], received: [] },
         });
-        const { deps, calls } = mockTravelDeps(state);
-        const summary = await runTravelAutomation(acceptAuto, deps);
+        state.dogs = state.dogs.map((d) => (d.name === '比熊犬' ? { ...d, state: 2, busy: true } : d));
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.invited, 0);
+        assert.equal(calls.length, 0);
+    });
+
+    it('邀请方：比熊休息中不出发不邀请', async () => {
+        const state = baseState();
+        state.dogs = state.dogs.map((d) => (d.name === '比熊犬'
+            ? { ...d, state: 3, resting: true, restRemainingSec: 7200 } : d));
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+        assert.equal(summary.invited, 0);
+        assert.equal(calls.length, 0);
+    });
+
+    it('邀请方：旅行中大号未上车且窗口未关，补发邀请', async () => {
+        const state = baseState({
+            trip: { remainingSec: 12000, traveling: true },
+            inviteDeadline: NOW_15 + 600,
+        });
+        state.dogs = state.dogs.map((d) => (d.name === '比熊犬' ? { ...d, state: 2, busy: true } : d));
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+        assert.equal(summary.invited, 1);
+        assert.deepEqual(calls, [['invite', '1006806548']]);
+    });
+
+    it('蹭车方 15 点：接白名单邀请，护主犬空闲可派（比熊排除），带最便宜食物', async () => {
+        const state = baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, field6: 3600, inviteCode: 'code-1' }] },
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
         assert.equal(summary.companion, 1);
         assert.equal(summary.errors, 0);
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
-        assert.equal(place[1].dogId, '90031');
+        assert.equal(place[1].dogId, '90021');
         assert.equal(place[1].foodId, '8010011');
         assert.equal(place[1].companionUid, '111');
         assert.equal(place[1].companionFlag, 1);
         assert.equal(place[1].inviteCode, 'code-1');
     });
 
-    it('存量 rider 配置（无通用键）靠派生接车', async () => {
+    it('蹭车方 21 点：照常接车', async () => {
         const state = baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '好友甲', durationSec: 11952, field6: 600, inviteCode: 'code-1' }] },
+            invites: { sent: [], received: [{ state: 1, uid: '222', nickname: '小号2', durationSec: 11952, field6: 3600, inviteCode: 'code-2' }] },
         });
-        const { deps } = mockTravelDeps(state);
-        const summary = await runTravelAutomation({
-            travel_auto_enabled: true, travel_auto_start_trip: true,
-            travel_companion_role: 'rider', travel_companion_whitelist: '111,222',
-        }, deps);
+        const { deps, calls } = mockCompanionDeps(state, NOW_21);
+        const summary = await runTravelAutomation(riderAuto, deps);
         assert.equal(summary.companion, 1);
+        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90021');
     });
 
-    it('非接受名单邀请不接；名单空绝不接全部好友', async () => {
-        const received = [{ state: 1, uid: '999', nickname: '陌生人', durationSec: 11952, field6: 600, inviteCode: 'code-9' }];
-        const notListed = mockTravelDeps(baseState({ invites: { sent: [], received } }));
-        const summary = await runTravelAutomation(
-            { ...acceptAuto, travel_auto_start_trip: false }, notListed.deps);
+    it('蹭车方：非白名单邀请不接', async () => {
+        const state = baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '陌生人', durationSec: 11952, field6: 3600, inviteCode: 'code-9' }] },
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
         assert.equal(summary.companion, 0);
-        assert.equal(notListed.calls.filter((c) => Array.isArray(c) && c[0] === 'place').length, 0);
-
-        const emptyList = mockTravelDeps(baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '好友甲', durationSec: 11952, field6: 600, inviteCode: 'code-1' }] },
-        }));
-        const emptySummary = await runTravelAutomation(
-            { ...acceptAuto, travel_auto_start_trip: false, travel_auto_accept_uids: '' }, emptyList.deps);
-        assert.equal(emptySummary.companion, 0);
-        assert.equal(emptyList.calls.filter((c) => Array.isArray(c) && c[0] === 'place').length, 0);
+        assert.equal(calls.filter((c) => Array.isArray(c) && c[0] === 'place').length, 0);
     });
 
-    it('接车优先于自己出发；没车时自己出发并邀请', async () => {
-        const bothAuto = { ...inviteAuto, travel_auto_accept_invite: true, travel_auto_accept_uids: '111' };
-        const withCar = mockTravelDeps(baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '好友甲', durationSec: 11952, field6: 600, inviteCode: 'code-1' }] },
-        }));
-        const boarded = await runTravelAutomation(bothAuto, withCar.deps);
-        assert.equal(boarded.companion, 1);
-        assert.equal(boarded.invited, 0);
-
-        const noCar = mockTravelDeps(baseState());
-        const departed = await runTravelAutomation(bothAuto, noCar.deps);
-        assert.equal(departed.companion, 0);
-        assert.equal(departed.trip, 1);
-        assert.equal(departed.invited, 1);
+    it('蹭车方：护主犬守护中不打扰，只剩比熊时不接车', async () => {
+        const state = baseState({
+            guardDogId: '90021',
+            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, field6: 3600, inviteCode: 'code-1' }] },
+        });
+        state.dogs = state.dogs.map((d) => {
+            if (d.name === '护主犬') return { ...d, guarding: true };
+            if (d.name === '柯基' || d.name === '牧羊犬') return { ...d, state: 3, resting: true, restRemainingSec: 3600 };
+            return d;
+        });
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
+        assert.equal(summary.companion, 0);
+        assert.equal(calls.length, 0);
     });
 
-    it('received 邀请 state 是车主行程状态：4/8/9 也接，companionFlag 原样填', async () => {
+    it('pickRiderDog：比熊永不选，护主犬夜间可派', () => {
+        const state = baseState();
+        assert.equal(pickRiderDog(state, 15).name, '护主犬');
+        assert.equal(pickRiderDog(state, 20).name, '护主犬');
+        assert.equal(pickRiderDog(state, 23).name, '护主犬');
+    });
+
+    it('双角色大号：护主犬好了出发邀全部小号，夜间也出发', async () => {
+        const bothAuto = {
+            travel_auto_enabled: true,
+            travel_auto_start_trip: true,
+            travel_auto_buy_food: true,
+            travel_auto_buy_allow_gold: true,
+            travel_companion_role: 'both',
+            travel_companion_depart_dog: 'guard',
+            travel_companion_depart_first: true,
+            travel_companion_target_uid: '111,222,333',
+            travel_companion_whitelist: '',
+            travel_companion_dog_pref: '柯基,斑点狗',
+        };
+        const day = mockCompanionDeps(baseState(), NOW_15);
+        const summary = await runTravelAutomation(bothAuto, day.deps);
+        assert.equal(summary.trip, 1);
+        assert.equal(summary.invited, 3);
+        const place = day.calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90021');
+
+        const night = mockCompanionDeps(baseState(), NOW_21);
+        const nightSummary = await runTravelAutomation(bothAuto, night.deps);
+        assert.equal(nightSummary.trip, 1);
+        assert.equal(nightSummary.invited, 3);
+    });
+
+    it('无白名单：只接 3 小时 50 分内的比熊/护主车；接车优先柯基', async () => {
+        assert.equal(isFastCarInvite({ durationSec: 11952 }), true);
+        assert.equal(isFastCarInvite({ durationSec: 13800 }), true);
+        assert.equal(isFastCarInvite({ durationSec: 14000 }), false);
+        const auto = {
+            travel_auto_enabled: true,
+            travel_auto_buy_food: true,
+            travel_auto_buy_allow_gold: true,
+            travel_companion_role: 'rider',
+            travel_companion_whitelist: '',
+            travel_companion_dog_pref: '柯基,斑点狗',
+        };
+        const slow = mockCompanionDeps(baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '慢车', durationSec: 14000, inviteCode: 'slow-1' }] },
+        }), NOW_15);
+        assert.equal((await runTravelAutomation(auto, slow.deps)).companion, 0);
+
+        const fast = mockCompanionDeps(baseState({
+            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '快车', durationSec: 11952, field6: 3600, inviteCode: 'fast-1' }] },
+        }), NOW_15);
+        const summary = await runTravelAutomation(auto, fast.deps);
+        assert.equal(summary.companion, 1);
+        const place = fast.calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90011');
+    });
+
+    it('蹭车方：received 邀请 state=4（2026-12-13 实测）也接车', async () => {
         assert.equal(isPendingReceivedInvite({ state: 1 }), true);
         assert.equal(isPendingReceivedInvite({ state: 4 }), true);
+        assert.equal(isPendingReceivedInvite({ state: 3 }), true);
+        // state 是车主行程状态，2026-12-13 实测 8、9 也可上车；不再白名单过滤，
+        // 没见过的新 state（如 10）也认，state=0/缺失才不认。
         assert.equal(isPendingReceivedInvite({ state: 8 }), true);
         assert.equal(isPendingReceivedInvite({ state: 9 }), true);
+        assert.equal(isPendingReceivedInvite({ state: 10 }), true);
         assert.equal(isPendingReceivedInvite({ state: 0 }), false);
         assert.equal(isPendingReceivedInvite({}), false);
         const state = baseState({
-            invites: { sent: [], received: [{ state: 4, uid: '111', nickname: '好友甲', durationSec: 13248, field6: 600, inviteCode: 'code-4' }] },
+            invites: { sent: [], received: [{ state: 4, uid: '111', nickname: '属于', durationSec: 13248, field6: 3600, inviteCode: 'code-4' }] },
         });
-        const { deps, calls } = mockTravelDeps(state);
-        const summary = await runTravelAutomation(acceptAuto, deps);
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
         assert.equal(summary.companion, 1);
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
-        assert.equal(place[1].companionFlag, 4);
+        assert.equal(place[1].companionUid, '111');
         assert.equal(place[1].inviteCode, 'code-4');
+        assert.equal(place[1].companionFlag, 4);
     });
 
-    it('被过滤的邀请打日志带 uid/state/durationSec 与原因', async () => {
+    it('蹭车方：被过滤的邀请打日志带 state/uid/durationSec', async () => {
         const logs = [];
         const state = baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '999', nickname: '陌生人', durationSec: 13248, inviteCode: 'code-3' }] },
+            invites: { sent: [], received: [{ state: 2, uid: '111', nickname: '小号1', durationSec: 13248, inviteCode: 'code-3' }] },
         });
-        const { deps, calls } = mockTravelDeps(state);
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
         deps.log = (tag, msg) => logs.push(msg);
-        const summary = await runTravelAutomation(
-            { ...acceptAuto, travel_auto_start_trip: false }, deps);
+        const summary = await runTravelAutomation(riderAuto, deps);
         assert.equal(summary.companion, 0);
         assert.equal(calls.filter((c) => Array.isArray(c) && c[0] === 'place').length, 0);
-        assert.ok(logs.some((msg) => msg.includes('被过滤') && msg.includes('uid=999')
-            && msg.includes('state=1') && msg.includes('durationSec=13248')
-            && msg.includes('不在接受名单')));
+        assert.ok(logs.some((msg) => msg.includes('被过滤') && msg.includes('uid=111')
+            && msg.includes('state=2') && msg.includes('durationSec=13248')));
     });
 
     it('接车排序：优先窗口最紧的邀请，无时间字段保持服务端顺序', async () => {
@@ -984,34 +968,76 @@ describe('同游（通用版）', () => {
         ]);
         assert.deepEqual(sorted.map((row) => row.uid), ['b', 'a', 'c']);
         assert.deepEqual(sortReceivedInvites([{ uid: 'x' }, { uid: 'y' }]).map((row) => row.uid), ['x', 'y']);
+        // 集成：两张白名单邀请，先出发（窗口更紧）的排在后面也要先上。
         const state = baseState({
             invites: {
                 sent: [],
                 received: [
-                    { state: 4, uid: '222', nickname: '晚出发', durationSec: 13248, field6: 600, inviteCode: 'late', beginTime: NOW - 600 },
-                    { state: 4, uid: '111', nickname: '早出发', durationSec: 13248, field6: 600, inviteCode: 'early', beginTime: NOW - 3000 },
+                    { state: 4, uid: '222', nickname: '晚出发', durationSec: 13248, field6: 3600, inviteCode: 'late', beginTime: NOW_15 - 600 },
+                    { state: 4, uid: '111', nickname: '早出发', durationSec: 13248, field6: 3600, inviteCode: 'early', beginTime: NOW_15 - 3000 },
                 ],
             },
         });
-        const { deps, calls } = mockTravelDeps(state);
-        const summary = await runTravelAutomation(acceptAuto, deps);
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(riderAuto, deps);
         assert.equal(summary.companion, 1);
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
         assert.equal(place[1].companionUid, '111');
         assert.equal(place[1].inviteCode, 'early');
     });
 
-    it('配置自检：开关开名单空告警，存量名单被冲告警，正常不告警', () => {
-        assert.deepEqual(checkTravelConfig({}), []);
-        assert.deepEqual(checkTravelConfig(inviteAuto), []);
-        assert.deepEqual(checkTravelConfig(acceptAuto), []);
-        assert.equal(checkTravelConfig({ travel_auto_invite: true, travel_auto_invite_uids: '' }).length, 1);
-        assert.equal(checkTravelConfig({ travel_auto_accept_invite: true, travel_auto_accept_uids: '' }).length, 1);
-        const warnings = checkTravelConfig({
+    it('配置自检：role 被冲成 none 但其他同游键还有值时告警', async () => {
+        assert.deepEqual(checkCompanionConfig({}), []);
+        assert.deepEqual(checkCompanionConfig(riderAuto), []);
+        assert.deepEqual(checkCompanionConfig(inviterAuto), []);
+        const warnings = checkCompanionConfig({
             travel_companion_role: 'none',
-            travel_companion_target_uid: '1000000009',
+            travel_companion_target_uid: '987654321',
+            travel_companion_depart_dog: 'bichon',
         });
         assert.equal(warnings.length, 1);
         assert.ok(warnings[0].includes('配置可能被冲'));
+        assert.equal(checkCompanionConfig({ travel_companion_role: 'inviter' }).length, 1);
+        // 集成：告警进日志（唯一 uid 避开按天去重）。
+        const logs = [];
+        const { deps } = mockCompanionDeps(baseState(), NOW_15);
+        deps.log = (tag, msg) => logs.push(msg);
+        await runTravelAutomation({
+            travel_auto_enabled: true,
+            travel_auto_claim_letter: true,
+            travel_companion_role: 'none',
+            travel_companion_target_uid: '987654322',
+        }, deps);
+        assert.ok(logs.some((msg) => msg.includes('配置可能被冲')));
+    });
+
+    it('发车犬种扩展：任意标识/狗名可发车，非比熊不参与留车', async () => {
+        assert.equal(resolveDepartDogName(''), '比熊犬');
+        assert.equal(resolveDepartDogName('guard'), '护主犬');
+        assert.equal(resolveDepartDogName('shepherd'), '牧羊犬');
+        assert.equal(resolveDepartDogName('spot'), '斑点狗');
+        assert.equal(resolveDepartDogName('柯基'), '柯基');
+        assert.deepEqual(checkCompanionConfig({ ...inviterAuto, travel_companion_depart_dog: 'shepherd' }), []);
+        // 牧羊犬发车：即使排班文件说大号在路上，也不 hold。
+        const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+        deps.seamless = { read: () => ({ riderEnd: NOW_15 + 70 * 60, updatedAt: NOW_15, claims: [] }),
+            claim: () => { throw new Error('非比熊不应 claim 名额'); } };
+        const summary = await runTravelAutomation({ ...inviterAuto, travel_companion_depart_dog: 'shepherd' }, deps);
+        assert.equal(summary.trip, 1);
+        const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
+        assert.equal(place[1].dogId, '90002');
+    });
+
+    it('凑犬种：优先选车上没有的种类，都有了随便带', () => {
+        recordCarSpecies('car-x', '护主犬');
+        recordCarSpecies('car-x', '柯基');
+        const state = baseState();
+        const dog = pickRiderDog(state, 15, { prefNames: [], onCarSpecies: carSpecies('car-x') });
+        assert.equal(dog.name, '牧羊犬');
+        recordCarSpecies('car-x', '牧羊犬');
+        const any = pickRiderDog(state, 15, { prefNames: [], onCarSpecies: carSpecies('car-x') });
+        assert.equal(any.name, '护主犬');
+        const bichon = pickRiderDog(state, 15, { prefNames: ['比熊犬'], onCarSpecies: carSpecies('car-x') });
+        assert.equal(bichon.name, '比熊犬');
     });
 });

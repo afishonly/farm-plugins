@@ -12,44 +12,23 @@ QQ 农场面板的活动插件：宠物旅行。活动 2026122501 / 组 20261225
 - **宠物来信领取**：旅行中寄回的信，一封一领。
 - **文创藏品**：熊猫基地 6 件文创藏品的拥有状态与集齐奖励。
 - **行囊食物购买**：10 种食物的商店购买（金币 / 钻石）。
-- **同游**：发邀请 / 接受 / 拒绝（接受/拒绝的方法名尚未经抓包证实，见下）、同行名单；同游页可配自动邀请/接受名单。
+- **同游**：发邀请 / 接受 / 拒绝（接受/拒绝的方法名尚未经抓包证实，见下）、同行名单。
 - **战令**：川蜀纪行成长基金 40 档，一次领掉全部可领档（Operate 76）；进阶解锁（Operate 75，360 钻石）。
 
-## 自动化（通用版，主开关默认关、子开关默认开）
+## 自动化（默认全关）
 
-`plugin.json` 的 `automation` 声明 14 个开关：主开关 `travel_auto_enabled`
-默认关，子开关默认开（开主开关即可跑），付费货币（点券/钻石）与同游
-邀请/接受默认关。宿主 store.js 须注册同名键并给同默认值，否则保存会被
-白名单丢弃。
+`plugin.json` 的 `automation` 声明 10 个开关，默认全部关闭，用户在面板里自己开：
 
-| 开关 | 默认 | 动作 |
-| --- | --- | --- |
-| travel_auto_enabled | 关 | 宠物旅行自动化总开关 |
-| travel_auto_claim_letter | 开 | 自动领取宠物来信 |
-| travel_auto_claim_settle | 开 | 自动领取游历结算 |
-| travel_auto_claim_pass | 开 | 自动领取川蜀纪行战令 |
-| travel_auto_claim_initial | 开 | 自动领取初始道具（无状态可判，每轮尝试、日志按天去重） |
-| travel_auto_claim_card | 开 | 自动处理明信片（收赠卡；互送对象为邀请+接受名单并集，含登记表并集） |
-| travel_auto_start_trip | 开 | 空闲时自动出发（按旅行加点选狗，不排除任何犬种） |
-| travel_auto_guard_swap | 开 | 高加点狗守护时先收回再出发，出发后另一只狗接替看护 |
-| travel_auto_buy_food | 开 | 出发/接车缺食物时自动购买 |
-| travel_auto_buy_allow_gold | 开 | 自动买食物允许用金币 |
-| travel_auto_buy_allow_coupon / diamond | 关 | 自动买食物允许用点券 / 钻石 |
-| travel_auto_invite | 关 | 出发后自动邀请同游（名单见下） |
-| travel_auto_accept_invite | 关 | 自动接受同游邀请（名单见下） |
-
-同游名单在活动页「同游」标签填写，存宿主 automation 配置（字符串键，
-不进 plugin.json 开关声明）：`travel_auto_invite_uids`（邀请名单）、
-`travel_auto_accept_uids`（接受名单），逗号分隔 uid。**名单为空时安全
-跳过，绝不退化为邀请/接受全部好友。**空闲时先按接受名单接车（邀请
-窗口会过期），没接上再自己出发，出发后按邀请名单邀请；旅行中窗口
-未关时补发邀请。
-
-存量兼容：旧版 `travel_companion_*`（role/target_uid/whitelist）在通用
-键缺失时派生为邀请/接受开关+名单（宿主与插件同规则，前端同游页回填
-显示、保存即落盘通用键）；通用键一旦存在即以通用键为准。旧版的
-depart_dog / dog_pref / depart_first、无缝排班、犬种写死、时间锁、
-上车点/快车过滤等定做特例已全部去掉。
+| 开关 | 动作 |
+| --- | --- |
+| travel_auto_enabled | 宠物旅行自动化总开关 |
+| travel_auto_claim_letter | 自动领取宠物来信 |
+| travel_auto_claim_settle | 自动领取游历结算 |
+| travel_auto_claim_pass | 自动领取川蜀纪行战令 |
+| travel_auto_start_trip | 空闲时自动出发 |
+| travel_auto_guard_swap | 高加点狗守护时先收回再出发 |
+| travel_auto_buy_food | 出发缺食物时自动购买 |
+| travel_auto_buy_allow_gold / coupon / diamond | 自动买食物允许用的货币 |
 
 自动化每 10 分钟跑一轮（首跑延后 170 秒，相位与节令/神秘商人/稀有商店错开），
 步间隔 800ms，整轮挂全局锁；只在服务端明确状态上发写请求，写完重读；

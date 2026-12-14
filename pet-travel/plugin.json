@@ -6,47 +6,37 @@
       "label": "宠物旅行自动化"
     },
     {
-      "default": true,
+      "default": false,
       "key": "travel_auto_claim_letter",
       "label": "自动领取宠物来信"
     },
     {
-      "default": true,
+      "default": false,
       "key": "travel_auto_claim_settle",
       "label": "自动领取游历结算"
     },
     {
-      "default": true,
+      "default": false,
       "key": "travel_auto_claim_pass",
       "label": "自动领取川蜀纪行战令"
     },
     {
-      "default": true,
-      "key": "travel_auto_claim_initial",
-      "label": "自动领取初始道具"
-    },
-    {
-      "default": true,
-      "key": "travel_auto_claim_card",
-      "label": "自动处理明信片（收赠卡/互送）"
-    },
-    {
-      "default": true,
+      "default": false,
       "key": "travel_auto_start_trip",
       "label": "自动出发（空闲时）"
     },
     {
-      "default": true,
+      "default": false,
       "key": "travel_auto_guard_swap",
       "label": "高加点狗守护时先收回再出发"
     },
     {
-      "default": true,
+      "default": false,
       "key": "travel_auto_buy_food",
       "label": "出发缺食物时自动购买"
     },
     {
-      "default": true,
+      "default": false,
       "key": "travel_auto_buy_allow_gold",
       "label": "自动买食物允许用金币"
     },
@@ -59,16 +49,6 @@
       "default": false,
       "key": "travel_auto_buy_allow_diamond",
       "label": "自动买食物允许用钻石"
-    },
-    {
-      "default": false,
-      "key": "travel_auto_invite",
-      "label": "自动邀请同游（名单在同游页填）"
-    },
-    {
-      "default": false,
-      "key": "travel_auto_accept_invite",
-      "label": "自动接受同游邀请（名单在同游页填）"
     }
   ],
   "domain": "farm",
@@ -80,7 +60,7 @@
   "groupId": 2026122500,
   "id": "pet-travel",
   "name": "川蜀纪行·宠物旅行",
-  "version": "1.3.0",
+  "version": "1.2.37",
   "window": {
     "end": 1799510399,
     "start": 1796954400

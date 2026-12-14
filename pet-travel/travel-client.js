@@ -17,7 +17,7 @@ const TRAVEL_SERVICE = 'gamepb.travelpb.TravelService';
 const CARDBOOK_SERVICE = 'gamepb.cardbookpb.CardBookService';
 
 // SendInvite / AcceptInvite / RefuseInvite 的 uid 不是 int64 字段，
-// 而是 bytes 里手工塞的 varint（抓包实证）。
+// 而是 bytes 里手工塞的 varint（抓包 94cc8ae003 解出 uid 1006806548）。
 function encodeVarintBytes(value) {
     let n = BigInt(value);
     const out = [];

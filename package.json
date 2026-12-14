@@ -4,7 +4,7 @@
   "private": true,
   "description": "QQ 农场面板的活动插件合集",
   "scripts": {
-    "test": "node --test pet-travel/test/pet-travel.test.js pet-travel/test/plugin-host-load.test.js"
+    "test": "node --test pet-travel/test/pet-travel.test.js pet-travel/test/plugin-host-load.test.js pet-travel-generic/test/pet-travel.test.js pet-travel-generic/test/plugin-host-load.test.js"
   },
   "devDependencies": {
     "protobufjs": "^8.0.0"

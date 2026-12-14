@@ -126,7 +126,7 @@ describe('插件宿主加载（真实 plugin-host.js）', { skip: !hostAvailable
         }
     });
 
-    it('list()：前端入口由宿主拼成 /plugins/pet-travel/frontend/plugin.js，自动化开关主关子开、付费与同游关', () => {
+    it('list()：前端入口由宿主拼成 /plugins/pet-travel/frontend/plugin.js，自动化开关默认全关', () => {
         const { tmpDir, host } = makeHost('main');
         try {
             const items = host.list();
@@ -139,18 +139,8 @@ describe('插件宿主加载（真实 plugin-host.js）', { skip: !hostAvailable
             assert.equal(item.window.start, 1796954400);
             assert.equal(item.window.end, 1799510399);
             assert.ok(Array.isArray(item.automation));
-            assert.equal(item.automation.length, 14);
-            const defaults = Object.fromEntries(item.automation.map((sw) => [sw.key, sw.default]));
-            assert.equal(defaults.travel_auto_enabled, false);
-            assert.equal(defaults.travel_auto_buy_allow_coupon, false);
-            assert.equal(defaults.travel_auto_buy_allow_diamond, false);
-            assert.equal(defaults.travel_auto_invite, false);
-            assert.equal(defaults.travel_auto_accept_invite, false);
-            for (const key of [
-                'travel_auto_claim_letter', 'travel_auto_claim_settle', 'travel_auto_claim_pass',
-                'travel_auto_claim_initial', 'travel_auto_claim_card', 'travel_auto_start_trip',
-                'travel_auto_guard_swap', 'travel_auto_buy_food', 'travel_auto_buy_allow_gold',
-            ]) assert.equal(defaults[key], true, `开关 ${key} 默认应为开启`);
+            assert.equal(item.automation.length, 10);
+            for (const sw of item.automation) assert.equal(sw.default, false, `开关 ${sw.key} 默认应为关闭`);
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }

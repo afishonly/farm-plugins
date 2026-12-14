@@ -18,8 +18,8 @@ const ACTIVITY_GROUP_ID = 2026122500;
 // 活动窗口（与 plugin.json 的 window 一致）：2026-12-11 17:00 至 2027-01-09 23:59。
 const ACTIVITY_BEGIN = 1796954400;
 const ACTIVITY_END = 1799510399;
-// 同游上车窗口：出发后 1 小时内可上车（2026-12-13 实测：整段约 3h40，
-// 剩约 2h41 前仍可接受邀请）。单张邀请本身 30 分钟过期
+// 同游上车窗口：出发后 1 小时内可上车（2026-12-13 用户实测：小号比熊
+// 整段约 3h40，剩约 2h41 前仍可接受邀请）。单张邀请本身 30 分钟过期
 // （SendInvite expire_minutes=30），窗口内可补发，故补发截止按 1 小时算。
 const INVITE_WINDOW_SEC = 60 * 60;
 // 好友邀请状态：1=可邀请 / 3=好友旅行中 / 6=已同行（抓包实测）。
@@ -47,7 +47,7 @@ function loadCatalog() {
 // 游历结算待领 = 结算单 cities 非空（且这张单没真领过，见 settlePendingNow）。
 // 不能用 settle.field_1 首字节 0x65 判已领：2026-12-12/13 实测领完结算后
 // field_1 仍是 101（0x65）、cities 也还在，标记区分不了领没领；旧逻辑据此
-// 判「不待领」还把结算单记账落盘，造成永久假阴性（多个账号被未领
+// 判「不待领」还把结算单记账落盘，造成永久假阴性（失忆1 等 5 个号被未领
 // 结算卡行囊 1049003）。也别用 status 判：status 是行程序号。
 function settleIsPending(data) {
     const settle = data && data.settle;
