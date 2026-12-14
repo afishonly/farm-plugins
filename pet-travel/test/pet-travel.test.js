@@ -608,7 +608,7 @@ describe('同游联动', () => {
         assert.equal(isTravelAutomationEnabled({ travel_auto_enabled: true, travel_companion_role: 'inviter' }), true);
     });
 
-    it('无缝排班：大号在路上时留车等结束前55分钟，名额满照常发', async () => {
+    it('排班 hold：大号在路上时留车等结束前55分钟，名额满也不单人发', async () => {
         const riderEnd = NOW_15 + 70 * 60;
         const store = { claims: [],
             read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
@@ -620,10 +620,56 @@ describe('同游联动', () => {
             assert.equal(summary.trip, 0);
             assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'schedule'));
         }
+        // 名额满的 c 没到发车点同样 hold，不许放行单人跑（2026-12-14 用户定）。
         const { deps } = mockCompanionDeps(baseState(), NOW_15);
         deps.seamless = store; deps.accountId = 'c';
         const summary = await runTravelAutomation(inviterAuto, deps);
-        assert.equal(summary.trip, 1);
+        assert.equal(summary.trip, 0);
+    });
+
+    it('排班 hold 回归：发车点还差2小时多也 hold，不因等待太久放行', async () => {
+        // 2026-12-14 属于实况：大号约14:01结束、发车点约13:06，
+        // 10:50 比熊歇够时离发车点还有2小时多，旧逻辑只 hold 75 分钟内
+        // 的排班，直接放行单人出发，下一环赶不上1小时邀请窗口。
+        const riderEnd = NOW_15 + 3 * 3600 + 11 * 60;
+        const store = { claims: [],
+            read: () => ({ riderEnd, updatedAt: NOW_15 - 3600, claims: store.claims }),
+            claim: (end, id) => { if (!store.claims.includes(id)) store.claims.push(id); return true; } };
+        const { deps, calls } = mockCompanionDeps(baseState(), NOW_15);
+        deps.seamless = store; deps.accountId = '8';
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+        assert.ok(!calls.some((c) => Array.isArray(c) && c[0] === 'place'));
+    });
+
+    it('排班 hold：到发车点占到名额才发车，没名额顺延', async () => {
+        const riderEnd = NOW_15 + 55 * 60; // 正好发车点
+        const store = { claims: ['a'],
+            read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
+            claim: (end, id) => { if (store.claims.includes(id)) return true; if (store.claims.length >= 1) return false; store.claims.push(id); return true; } };
+        const holder = mockCompanionDeps(baseState(), NOW_15);
+        holder.deps.seamless = store; holder.deps.accountId = 'a';
+        assert.equal((await runTravelAutomation(inviterAuto, holder.deps)).trip, 1);
+        const waiter = mockCompanionDeps(baseState(), NOW_15);
+        waiter.deps.seamless = store; waiter.deps.accountId = 'c';
+        assert.equal((await runTravelAutomation(inviterAuto, waiter.deps)).trip, 0);
+    });
+
+    it('排班 hold：比熊发车点前歇不够释放名额且不出发', async () => {
+        const riderEnd = NOW_15 + 70 * 60;
+        const released = [];
+        const store = { claims: ['8'],
+            read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
+            claim: () => { throw new Error('歇不够不应 claim'); },
+            release: (end, id) => released.push([end, id]) };
+        const state = baseState();
+        state.dogs = state.dogs.map((d) => d.name === '比熊犬'
+            ? { ...d, state: 3, restRemainingSec: 90 * 60 } : d);
+        const { deps } = mockCompanionDeps(state, NOW_15);
+        deps.seamless = store; deps.accountId = '8';
+        const summary = await runTravelAutomation(inviterAuto, deps);
+        assert.equal(summary.trip, 0);
+        assert.deepEqual(released, [[riderEnd, '8']]);
     });
 
     it('无缝排班：rider 大号旅行中把结束时间写进共享文件，邀请方不写', async () => {
@@ -656,7 +702,7 @@ describe('同游联动', () => {
         assert.equal(store.claim(riderEnd, ''), false);
         assert.equal(store.claim(riderEnd, '8'), true);
         assert.equal(store.claim(riderEnd, '8'), true); // 同号重复 claim 仍是自己的名额
-        assert.equal(store.claim(riderEnd, '9'), false); // 名额满，照常提前发车不 hold
+        assert.equal(store.claim(riderEnd, '9'), false); // 名额满，claim 失败后由排班 hold 顺延、不单人发
         assert.equal(store.claim(riderEnd, ''), false);
         store.writeRider(riderEnd + 3600, NOW_15, 2); // 发车轮留2，新一轮清旧 claims
         assert.equal(store.claim(riderEnd + 3600, '9'), true);

@@ -149,8 +149,8 @@ function isFastCarInvite(invite) {
 // field6 = 邀请已等待秒数 ≈ 发车后秒数。
 const BOARD_AFTER_DEPART_SEC = 55 * 60;
 const SEAMLESS_SLOTS = 2;
-const SEAMLESS_MAX_WAIT_SEC = 75 * 60;
-const SEAMLESS_STALE_SEC = 20 * 60;
+// 发车点前多久开始精确排 tick；hold 本身不限等待时长（见 runInviter）。
+const SEAMLESS_SCHEDULE_WINDOW_SEC = 75 * 60;
 // 宿主 worker ctx 把账号 id 放在 ctx.env.accountId()（FARM_ACCOUNT_ID），
 // 不是 ctx.accountId。读错位置会让所有号共用空身份 claim 名额：
 // 第一个号 claim('') 后其余号 includes('') 全判已占名额，一起 hold 到发车点。
@@ -161,12 +161,14 @@ function resolveAccountId(ctx) {
     } catch { /* 身份读不到按空处理，claim 会拒绝空身份 */ }
     return '';
 }
+// 排班发车点 = 上一环（大号）结束前 55 分钟。上一环还在路上就一直算数：
+// 不设等待上限、不看状态新鲜度——2026-12-14 属于就是因为发车点还差
+// 2 小时多、旧逻辑判「不用留车」直接放行，比熊歇够就单人跑了，
+// 下一环在邀请窗口内根本空不出来。状态过期（大号掉线没刷新）时
+// 下一环同样上不了车，更不能放行；等 riderEnd 过去自然解除 hold。
 function seamlessDepartAt(rider, nowSec) {
     if (!rider || number(rider.riderEnd) <= nowSec) return 0;
-    if (nowSec - number(rider.updatedAt) > SEAMLESS_STALE_SEC) return 0;
-    const at = number(rider.riderEnd) - BOARD_AFTER_DEPART_SEC;
-    if (at <= nowSec || at - nowSec > SEAMLESS_MAX_WAIT_SEC) return 0;
-    return at;
+    return number(rider.riderEnd) - BOARD_AFTER_DEPART_SEC;
 }
 // 大号（rider，或 both 且 depart_first）每轮把自己的结束时间写进共享文件，
 // 小号发车前据此留车排班。邀请方绝不能写，会把大号的结束时间冲掉。
@@ -953,26 +955,41 @@ async function runInviter(automation, deps, initialState, ctx) {
         return false;
     }
 
-    // 无缝排班：只留有比熊的小号 2 个；比熊现在歇够、或到发车点
-    // （大号结束前 55 分钟）能歇够的，才占名额留车。
+    // 排班 hold（2026-12-14 用户定）：比熊发车号没到发车点
+    // （上一环结束前 55 分钟）一律不出发，等待多久都 hold；
+    // 没抢到留车名额也不放行单人跑，到发车点仍没名额就顺延等下一轮
+    // 排班。比熊现在歇够、或到发车点能歇够的，才占名额；发车点前
+    // 歇不够的释放名额让其他小号补位（1.2.36 规则），自己也不出发
+    // （狗没歇够，下面的出发判断自然会跳过）。
     if (departDogName === BICHON_NAME && deps.seamless && typeof deps.seamless.read === 'function') {
         try {
             const dog = findDogByName(state, BICHON_NAME);
             const rider = deps.seamless.read();
-            const departAt = seamlessDepartAt(rider, ctx.serverTimeSec());
+            const nowSec = ctx.serverTimeSec();
+            const departAt = seamlessDepartAt(rider, nowSec);
             if (dog && departAt > 0) {
-                const waitSec = departAt - ctx.serverTimeSec();
+                const waitSec = departAt - nowSec;
                 const restSec = number(dog.restRemainingSec);
-                if (!(canTravel(dog) || (restSec > 0 && restSec <= waitSec))) {
-                    // 发车点前歇不够：释放已占名额，让其他小号补位留车。
+                const readyByDepart = canTravel({ ...dog, guarding: false })
+                    || (restSec > 0 && restSec <= waitSec);
+                if (!readyByDepart) {
                     if (typeof deps.seamless.release === 'function') deps.seamless.release(number(rider.riderEnd), String(deps.accountId || ''));
                 } else {
                     const mine = deps.seamless.claim(number(rider.riderEnd), String(deps.accountId || ''));
-                    if (mine) {
-                        if (typeof deps.scheduleTravelTick === 'function') deps.scheduleTravelTick(waitSec * 1000, 'seamless-depart');
-                        skip('seamless-hold', `无缝排班：留车等大号结束前 55 分钟发车（约 ${Math.ceil(waitSec / 60)} 分钟后，比熊${restSec > 0 ? `休息剩 ${Math.ceil(restSec / 60)} 分钟` : '已歇够'}）`);
+                    if (waitSec > 0) {
+                        if (mine && waitSec <= SEAMLESS_SCHEDULE_WINDOW_SEC
+                            && typeof deps.scheduleTravelTick === 'function') {
+                            deps.scheduleTravelTick(waitSec * 1000, 'seamless-depart');
+                        }
+                        skip('seamless-hold', `排班 hold：等上一环结束前 55 分钟发车（约 ${Math.ceil(waitSec / 60)} 分钟后，比熊${restSec > 0 ? `休息剩 ${Math.ceil(restSec / 60)} 分钟` : '已歇够'}${mine ? '，已占留车名额' : '，未占到名额也不单人出发'}）`);
                         return false;
                     }
+                    if (!mine) {
+                        skip('seamless-no-slot', '排班 hold：已到发车点但没抢到留车名额，顺延等下一轮排班，不单人出发');
+                        return false;
+                    }
+                    // 已到发车点且名额是自己的：放行出发，下一环能在
+                    // 1 小时邀请窗口内空出来（发车后 55 分钟正好结束）。
                 }
             }
         } catch { /* 排班文件异常不卡出发 */ }
@@ -1331,7 +1348,7 @@ function buildSeamlessStore(ctx, fileOverride) {
         },
         claim(riderEnd, accountId) {
             const id = String(accountId || '');
-            if (!id) return false; // 空身份不占名额，照常发车，不许全员共用一个名额
+            if (!id) return false; // 空身份不占名额，也不许全员共用一个名额；hold 到本轮排班结束自然解除
             return withLock(() => {
                 const cur = read() || {};
                 if (number(cur.riderEnd) !== riderEnd) return false;
