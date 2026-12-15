@@ -46,6 +46,10 @@ function createPetTravelProvider(deps) {
         claimPetTravelCardGift: (accountId, message) => call(accountId, 'petTravelClaimCardGift', message),
         agreePetTravelCardRequest: (accountId, message) => call(accountId, 'petTravelAgreeCardRequest', message),
         // 手动跑一轮自动化（面板「立即执行」用，开关状态仍以自动化配置为准）。
+        claimPetTravelBookProgress: (accountId, target) => call(accountId, 'petTravelClaimBookProgress', target),
+        activatePetTravelCollection: (accountId, id) => call(accountId, 'petTravelActivateCollection', id),
+        upgradePetTravelCollection: (accountId, id) => call(accountId, 'petTravelUpgradeCollection', id),
+        setPetTravelCollectionDisplay: (accountId, id, displayed) => call(accountId, 'petTravelSetCollectionDisplay', id, displayed),
         runPetTravelTick: (accountId) => call(accountId, 'petTravelRunTick'),
     };
 }

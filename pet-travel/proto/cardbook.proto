@@ -27,6 +27,13 @@ message GetCardBookRequest {
 message GetCardBookReply {
     // 只下发已拥有的卡；卡册 0 张时回包就是 0 字节。
     repeated CardBookCard cards = 1;
+    // 图册进度：albums[].claimed 是已领取的进度档位门槛（5/10/20/30/40）。
+    repeated CardBookAlbum albums = 2;
+}
+
+message CardBookAlbum {
+    int32 book = 1;
+    repeated uint32 claimed = 2;
 }
 
 message CardBookCard {
@@ -93,3 +100,19 @@ message AgreeCardRequestRequest { string message = 1; }
 message AgreeCardRequestReply { CardBookCard card = 1; int64 gifts_left = 2; }
 message RejectCardRequestRequest { string message = 1; }
 message RejectCardRequestReply {}
+
+// ---- 图鉴进度奖励（CardBookService.ClaimBookProgressReward）----
+// 请求 {reward: 档位门槛 5/10/20/30/40, book: 图册 id=1}；
+// 回包下发领到的道具与已领取档位列表。
+message ClaimBookProgressRewardRequest {
+    int64 reward = 1;
+    int32 book = 2;
+}
+message ClaimBookProgressItem {
+    int64 id = 1;
+    int64 count = 2;
+}
+message ClaimBookProgressRewardReply {
+    repeated ClaimBookProgressItem items = 1;
+    CardBookAlbum album = 2;
+}

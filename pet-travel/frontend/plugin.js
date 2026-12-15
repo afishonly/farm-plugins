@@ -298,7 +298,8 @@ function mount(el) {
     if ((collection.rewards || []).length) {
       html += '<div class="pt-list">';
       for (const r of collection.rewards) {
-        html += `<div class="pt-item"><div>集齐 ${r.target} 张 → ${esc(r.itemName)}×${r.count}</div><div class="pt-item-state">${r.reached ? '已达成' : '未达成'}</div></div>`;
+        const rewardState = r.state === 'claimed' ? '已领取' : r.state === 'claimable' ? '可领取' : '未达成';
+        html += `<div class="pt-item"><div>集齐 ${r.target} 张 → ${esc(r.itemName)}×${r.count}</div><div class="pt-item-state">${rewardState}${r.state === 'claimable' ? ` <button class="pt-btn small primary" data-action="claim-book-progress" data-target="${r.target}" ${actionBusy ? 'disabled' : ''}>领取</button>` : ''}</div></div>`;
       }
       html += '</div>';
     }
@@ -315,7 +316,12 @@ function mount(el) {
     if ((collection.items || []).length) {
       html += '<div class="pt-section"><h3>文创藏品（熊猫基地）</h3><div class="pt-list">';
       for (const item of collection.items) {
-        html += `<div class="pt-item"><div><b>${esc(item.name)}</b><span class="pt-muted"> ${esc(item.effectDesc || '')} · ${esc(item.city || '')}</span><div class="pt-muted">${esc(item.desc || '')}</div></div><div class="pt-item-state">${item.owned ? '已拥有' : '未拥有'}</div></div>`;
+        const starText = item.activated ? `${item.starLevel} 星${item.displayed ? ' · 展示中' : ''}` : item.ownCount > 0 ? '已收集未激活' : '未拥有';
+        const itemBtn = !item.activated && item.ownCount > 0
+          ? ` <button class="pt-btn small primary" data-action="activate-collection" data-collection="${esc(item.id)}" ${actionBusy ? 'disabled' : ''}>激活</button>`
+          : item.activated && !item.displayed
+            ? ` <button class="pt-btn small" data-action="display-collection" data-collection="${esc(item.id)}" ${actionBusy ? 'disabled' : ''}>展示</button>` : '';
+        html += `<div class="pt-item"><div><b>${esc(item.name)}</b><span class="pt-muted"> ${esc(item.effectDesc || '')} · ${esc(item.city || '')}</span><div class="pt-muted">${esc(item.desc || '')}</div></div><div class="pt-item-state">${starText}${itemBtn}</div></div>`;
       }
       html += '</div></div>';
     }
@@ -528,6 +534,9 @@ function mount(el) {
         }
         if (action === 'withdraw-dog') { void doAction('收回守护', () => callApi('/api/activity/pet-travel/dog/withdraw', { method: 'POST', body: '{}' })); return; }
         if (action === 'deploy-dog') { void doAction('启用看护', () => callApi('/api/activity/pet-travel/dog/deploy', { method: 'POST', body: JSON.stringify({ dogId: btn.getAttribute('data-dog') }) })); return; }
+        if (action === 'claim-book-progress') { void doAction('领取图鉴进度奖励', () => callApi('/api/activity/pet-travel/book-progress/claim', { method: 'POST', body: JSON.stringify({ target: Number(btn.getAttribute('data-target')) }) })); return; }
+        if (action === 'activate-collection') { void doAction('激活文创藏品', () => callApi('/api/activity/pet-travel/collection/activate', { method: 'POST', body: JSON.stringify({ collectionId: btn.getAttribute('data-collection') }) })); return; }
+        if (action === 'display-collection') { void doAction('展示文创藏品', () => callApi('/api/activity/pet-travel/collection/display', { method: 'POST', body: JSON.stringify({ collectionId: btn.getAttribute('data-collection'), displayed: true }) })); return; }
         if (action === 'unlock-card') { void doAction('碎片解锁明信片', () => callApi('/api/activity/pet-travel/card/unlock', { method: 'POST', body: JSON.stringify({ cardId: btn.getAttribute('data-card') }) })); return; }
         if (action === 'send-invite') { void doAction('邀请同游', () => callApi('/api/activity/pet-travel/invite/send', { method: 'POST', body: JSON.stringify({ uid: btn.getAttribute('data-uid') }) })); return; }
         if (action === 'accept-invite') {

@@ -68,6 +68,12 @@ function registerPetTravelRoutes({ app, provider, getAccountIdFromRequest, canAc
     app.post('/api/activity/pet-travel/card/request', withAccount((accountId, req) => provider.requestPetTravelCard(accountId, req.body && req.body.uid, req.body && req.body.cardId)));
     app.post('/api/activity/pet-travel/card/claim', withAccount((accountId, req) => provider.claimPetTravelCardGift(accountId, req.body && req.body.message)));
     app.post('/api/activity/pet-travel/card/agree', withAccount((accountId, req) => provider.agreePetTravelCardRequest(accountId, req.body && req.body.message)));
+    // 图鉴进度奖励手动领取：{target} 档位 5/10/20/30/40。
+    app.post('/api/activity/pet-travel/book-progress/claim', withAccount((accountId, req) => provider.claimPetTravelBookProgress(accountId, req.body && req.body.target)));
+    // 文创藏品激活（0→1 星）/ 升星 / 展示：{collectionId}，展示再带 displayed。
+    app.post('/api/activity/pet-travel/collection/activate', withAccount((accountId, req) => provider.activatePetTravelCollection(accountId, req.body && req.body.collectionId)));
+    app.post('/api/activity/pet-travel/collection/upgrade', withAccount((accountId, req) => provider.upgradePetTravelCollection(accountId, req.body && req.body.collectionId)));
+    app.post('/api/activity/pet-travel/collection/display', withAccount((accountId, req) => provider.setPetTravelCollectionDisplay(accountId, req.body && req.body.collectionId, req.body && req.body.displayed)));
     // 手动跑一轮自动化。
     app.post('/api/activity/pet-travel/tick', withAccount((accountId) => provider.runPetTravelTick(accountId)));
 }

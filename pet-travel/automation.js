@@ -43,7 +43,14 @@ const TRAVEL_AUTOMATION_KEYS = [
     'travel_auto_claim_settle',
     'travel_auto_claim_pass',
     'travel_auto_start_trip',
+    'travel_auto_claim_book_progress',
+    'travel_auto_activate_collection',
 ];
+// 图鉴进度/藏品激活是低频动作，读快照本身要打 GetCardBook/GetCollections，
+// 30 分钟节流一次，避免每 10 分钟一轮都读。
+const COLLECT_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const MAX_BOOK_PROGRESS_CLAIMS_PER_TICK = 5;
+const MAX_COLLECTION_ACTIVATIONS_PER_TICK = 6;
 
 /**
  * 同游联动：小号（inviter）比熊出发后邀请大号，大号（rider）蹭车。
@@ -435,7 +442,7 @@ async function runTravelAutomation(automation, deps) {
         skipLogged.set(key, day);
         tlog(message, 'skip', { action: key, ...meta });
     };
-    const summary = { letters: 0, settle: 0, pass: 0, bought: 0, trip: 0, guard: 0, invited: 0, companion: 0, cards: 0, errors: 0 };
+    const summary = { letters: 0, settle: 0, pass: 0, bought: 0, trip: 0, guard: 0, invited: 0, companion: 0, cards: 0, bookProgress: 0, collections: 0, errors: 0 };
     const run = async (title, action, fn) => {
         try {
             return await fn();
@@ -473,6 +480,21 @@ async function runTravelAutomation(automation, deps) {
         state = await getTravelActivity();
         return state;
     };
+
+    // 0) 领出行初始道具：服务端幂等，「已领取」也是终态，进程内成功/已领一次后不再重发。
+    if (typeof deps.claimTravelInitialItem === 'function'
+        && !(deps.initialClaimState && deps.initialClaimState.done)) {
+        const result = await run('领取初始道具', 'claim-initial', () => deps.claimTravelInitialItem());
+        if (result) {
+            if (deps.initialClaimState) deps.initialClaimState.done = true;
+            if (result.alreadyClaimed === true) {
+                skip('initial-already-claimed', '出行初始道具服务端已领取，跳过');
+            } else {
+                tlog('已领取出行初始道具（见面礼）', 'success', { action: 'claim-initial' });
+                await pause(STEP_SPACER_MS);
+            }
+        }
+    }
 
     // 1) 领宠物寄回的信：ClaimLetter 请求固定 {letter_state:1}，一封一领，领完重读。
     if (automation.travel_auto_claim_letter === true) {
@@ -628,6 +650,52 @@ async function runTravelAutomation(automation, deps) {
         }
     }
 
+    // 3.6) 图鉴进度自动领取 + 文创藏品自动激活（默认开，显式关才关；30 分钟节流）。
+    // 藏品只激活 0→1 星不升星。宿主白名单未注册新键时配置里没有这两键，
+    // 按默认开处理；用户在面板关掉后显式 false 生效。
+    const wantBookClaim = automation.travel_auto_claim_book_progress !== false
+        && typeof deps.getBookProgress === 'function' && typeof deps.claimBookProgressReward === 'function';
+    const wantCollectionActivate = automation.travel_auto_activate_collection !== false
+        && typeof deps.getCollectionActivationCandidates === 'function' && typeof deps.activateCollection === 'function';
+    if (wantBookClaim || wantCollectionActivate) {
+        const collectState = deps.collectCheckState || (deps.collectCheckState = { lastAt: 0 });
+        const nowMs = Date.now();
+        if (nowMs - number(collectState.lastAt) < COLLECT_CHECK_INTERVAL_MS) {
+            skip('collect-throttled', '图鉴进度/藏品激活距上次检查不足 30 分钟，跳过本轮');
+        } else {
+            collectState.lastAt = nowMs;
+            if (wantBookClaim) {
+                const progress = await run('读取图鉴进度', 'read-book-progress', () => deps.getBookProgress());
+                const claimable = ((progress && progress.claimable) || []).slice(0, MAX_BOOK_PROGRESS_CLAIMS_PER_TICK);
+                if (progress && !claimable.length) {
+                    skip('no-book-progress', `图鉴进度已收集 ${number(progress.owned)} 种，暂无达标未领的档位`);
+                }
+                for (const target of claimable) {
+                    const result = await run(`领取图鉴进度档位 ${target}`, 'claim-book-progress', () => deps.claimBookProgressReward(target));
+                    if (!result) break;
+                    summary.bookProgress++;
+                    const rewardText = (result.items || []).map((item) => `${item.name || item.id}×${item.count}`).join('、');
+                    tlog(`已领取图鉴进度档位 ${target}${rewardText ? `（${rewardText}）` : ''}${result.alreadyClaimed ? '（服务端已领）' : ''}`, 'success', { action: 'claim-book-progress', target });
+                    await pause(STEP_SPACER_MS);
+                }
+            }
+            if (wantCollectionActivate) {
+                const candidates = await run('读取文创藏品激活候选', 'read-collection-candidates', () => deps.getCollectionActivationCandidates());
+                const list = (candidates || []).slice(0, MAX_COLLECTION_ACTIVATIONS_PER_TICK);
+                if (candidates && !list.length) skip('no-collection-activate', '文创藏品暂无收集到且未激活的');
+                for (const item of list) {
+                    const result = await run(`激活文创藏品「${item.name || item.id}」`, 'activate-collection', () => deps.activateCollection(item.id));
+                    if (!result) continue;
+                    if (!result.skipped) {
+                        summary.collections++;
+                        tlog(`已激活文创藏品「${item.name || item.id}」`, 'success', { action: 'activate-collection', collectionId: String(item.id) });
+                    }
+                    await pause(STEP_SPACER_MS);
+                }
+            }
+        }
+    }
+
     // 4) 出游：同游角色优先（邀请方派比熊+邀大号 / 蹭车方接车），
     //    无角色时走原单人自动出发。
     const role = companionRole(automation);
@@ -653,22 +721,14 @@ async function runTravelAutomation(automation, deps) {
             skip('traveling', `已有宠物犬在旅行中${left > 0 ? `（剩余 ${Math.ceil(left / 60)} 分钟）` : ''}，跳过本次出发`);
         } else if ((state && state.settlePending) === true || (state && state.trip && state.trip.settlePending) === true) {
             skip('settle-pending', '游历结算待领取，先结算再出发');
-        } else {
-            try { await refresh(); } catch (error) {
-                summary.errors++;
-                tlog(`出发前刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
-            }
-            if (isTraveling(state)) {
-                skip('traveling', '出发前复查发现已有宠物犬在旅行中，跳过本次出发');
-            } else if ((state && state.settlePending) === true || (state && state.trip && state.trip.settlePending) === true) {
-                skip('settle-pending', '出发前复查发现游历结算待领取，先结算再出发');
-            } else if (state) {
-                await startTrip(automation, deps, state, ctx);
-            }
+        } else if (state) {
+            // 出发前不再单独 refresh：本轮开头已读过状态，中间只读检查不改变旅行状态，
+            // 写操作（领信/结算）后各自刷新过；多一次全量读只会撞网关限流。
+            await startTrip(automation, deps, state, ctx);
         }
     }
 
-    tlog(`宠物旅行自动化本轮结束：领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、邀请 ${summary.invited}、蹭车 ${summary.companion}、明信片 ${summary.cards}、异常 ${summary.errors}`,
+    tlog(`宠物旅行自动化本轮结束：领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、邀请 ${summary.invited}、蹭车 ${summary.companion}、明信片 ${summary.cards}、图鉴档位 ${summary.bookProgress}、藏品激活 ${summary.collections}、异常 ${summary.errors}`,
         summary.errors ? 'error' : 'ok', summary);
     return { skipped: false, ...summary };
 }
@@ -941,18 +1001,10 @@ async function runInviter(automation, deps, initialState, ctx) {
         skip('settle-pending', '游历结算待领取，先结算再出发');
         return false;
     }
-    try { state = await refresh(); } catch (error) {
-        summary.errors++;
-        tlog(`出发前刷新状态失败: ${(error && error.message) || error}`, 'error', { action: 'refresh' });
-        return false;
-    }
+    // 出发前不再单独 refresh（同单人分支）：本轮状态已是最新写后快照。
     if (isTraveling(state)) {
-        skip('traveling', '出发前复查发现已有宠物犬在旅行中，跳过本次出发');
+        skip('traveling', '已有宠物犬在旅行中，跳过本次出发');
         return true;
-    }
-    if (isSettlePending(state)) {
-        skip('settle-pending', '出发前复查发现游历结算待领取，先结算再出发');
-        return false;
     }
 
     // 排班 hold（2026-12-14 用户定）：比熊发车号没到发车点
@@ -1411,6 +1463,8 @@ function buildCardPeerStore(ctx) {
 
 function createTravelAutomation(ctx) {
     let service = null;
+    const initialClaimState = { done: false };
+    const collectCheckState = { lastAt: 0 };
     let timerStarted = false;
     let lastIntervalMs = 0;
     const getAutomation = typeof ctx.getAutomation === 'function' ? ctx.getAutomation : () => ({});
@@ -1442,7 +1496,8 @@ function createTravelAutomation(ctx) {
         const svc = getService();
         const utils = safeRequire('../../src/utils/utils');
         const deps = {
-            getTravelActivity: () => svc.getTravelActivity(),
+            // 自动化只读 trip 分区，不每轮全量读（背包/日记/藏品状态都不需要）。
+            getTravelActivity: () => svc.getTravelTrip(),
             getTravelPass: () => svc.getTravelPass(),
             claimTravelLetter: () => svc.claimTravelLetter(),
             claimTravelSettle: () => svc.claimTravelSettle(),
@@ -1459,6 +1514,13 @@ function createTravelAutomation(ctx) {
             agreeTravelCardRequest: (message) => svc.agreeTravelCardRequest(message),
             getTravelCardHolders: (cardId) => svc.getTravelCardHolders(cardId),
             getTravelCardQuota: () => svc.getTravelCardQuota(),
+            claimTravelInitialItem: () => svc.claimTravelInitialItem(),
+            initialClaimState,
+            getBookProgress: () => svc.getBookProgress(),
+            claimBookProgressReward: (target) => svc.claimBookProgressReward(target),
+            getCollectionActivationCandidates: () => svc.getCollectionActivationCandidates(),
+            activateCollection: (id) => svc.activateCollection(id),
+            collectCheckState,
             accountId: resolveAccountId(ctx),
             seamless: buildSeamlessStore(ctx),
             cardPeers: buildCardPeerStore(ctx),
@@ -1553,6 +1615,10 @@ function createTravelAutomation(ctx) {
         petTravelRequestCard: (uid, cardId) => getService().requestTravelCard(uid, cardId),
         petTravelClaimCardGift: (message) => getService().claimTravelCardGift(message),
         petTravelAgreeCardRequest: (message) => getService().agreeTravelCardRequest(message),
+        petTravelClaimBookProgress: (target) => getService().claimBookProgressReward(target),
+        petTravelActivateCollection: (id) => getService().activateCollection(id),
+        petTravelUpgradeCollection: (id) => getService().upgradeCollection(id),
+        petTravelSetCollectionDisplay: (id, displayed) => getService().setCollectionDisplay(id, displayed),
         petTravelRunTick: () => runTravelTick().then(() => ({ ok: true })),
     };
 

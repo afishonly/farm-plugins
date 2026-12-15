@@ -30,6 +30,10 @@ const OPERATE_CLAIM_TIERS = 76;
 // 战令共 40 档，档位 i 需要积分 1000×(i-1)，Lv40 需 39000。
 const PASS_TIER_COUNT = 40;
 const PASS_TIER_POINTS_STEP = 1000;
+// 邀请列表限流退避：网关 1000032 繁忙窗口可持续数秒，800/1600/3200ms 三档。
+const INVITES_RETRY_DELAYS = [0, 800, 1600, 3200];
+// 邀请窗口期内读名单前先静默，让紧邻请求错开网关限流窗口。
+const INVITE_READ_QUIET_MS = 1500;
 
 function num(value) {
     const n = Number(value);
@@ -210,29 +214,42 @@ function createTravelService(deps = {}) {
         };
     }
 
-    function collectionDto(data, ownedCardIds, cardCounts = new Map()) {
+    function collectionDto(data, ownedCardIds, cardCounts = new Map(), claimedTiers = new Set(), collectionState = null) {
         const ownedCount = (catalog.cards || []).filter((c) => ownedCardIds.has(str(c.id))).length;
         return {
             total: (catalog.cards || []).length,
             owned: ownedCount,
-            rewards: (catalog.collection_rewards || []).map((r) => ({
-                target: num(r.target),
-                itemId: str(r.item_id),
-                itemName: r.item_name || itemNames[str(r.item_id)] || '',
-                count: num(r.count),
-                reached: ownedCount >= num(r.target),
-            })),
-            items: (catalog.collections || []).map((c) => ({
-                id: str(c.id),
-                name: c.name || '',
-                desc: c.desc || '',
-                effectDesc: c.effectDesc || '',
-                rarity: num(c.rarity),
-                series: c.series || '',
-                city: c.city || '',
-                owned: ownedCardIds.has(str(c.id)),
-                count: cardCounts.get(str(c.id)) || 0,
-            })),
+            rewards: (catalog.collection_rewards || []).map((r) => {
+                const target = num(r.target);
+                return {
+                    target,
+                    itemId: str(r.item_id),
+                    itemName: r.item_name || itemNames[str(r.item_id)] || '',
+                    count: num(r.count),
+                    reached: ownedCount >= target,
+                    // 三态：claimed 已领（服务端 album.claimed）> claimable 达标可领 > locked 未达标。
+                    state: claimedTiers.has(target) ? 'claimed' : ownedCount >= target ? 'claimable' : 'locked',
+                };
+            }),
+            items: (catalog.collections || []).map((c) => {
+                const real = collectionState ? collectionState.get(str(c.id)) : null;
+                return {
+                    id: str(c.id),
+                    name: c.name || '',
+                    desc: c.desc || '',
+                    effectDesc: c.effectDesc || '',
+                    rarity: num(c.rarity),
+                    series: c.series || '',
+                    city: c.city || '',
+                    owned: ownedCardIds.has(str(c.id)) || !!(real && real.ownCount > 0),
+                    count: cardCounts.get(str(c.id)) || 0,
+                    // 文创藏品真实状态（GetCollections）：星级/本体份数/是否激活/是否展示。
+                    starLevel: real ? real.starLevel : 0,
+                    ownCount: real ? real.ownCount : 0,
+                    activated: !!(real && real.starLevel > 0),
+                    displayed: !!(real && real.displayed),
+                };
+            }),
         };
     }
 
@@ -253,8 +270,37 @@ function createTravelService(deps = {}) {
             const reply = await client.getCardBook(1);
             const counts = new Map();
             for (const c of reply.cards || []) counts.set(str(c.card_id), Math.max(1, num(c.count) || 1));
-            return counts;
-        } catch { return new Map(); }
+            const claimed = new Set();
+            for (const album of reply.albums || []) {
+                if (num(album && album.book) !== 1) continue;
+                for (const tier of (album && album.claimed) || []) {
+                    const value = num(tier);
+                    if (value > 0) claimed.add(value);
+                }
+            }
+            return { counts, claimed };
+        } catch { return { counts: new Map(), claimed: new Set() }; }
+    }
+
+    // 文创藏品真实状态（CollectionService.GetCollections category=1）。
+    async function readCollectionState() {
+        const out = new Map();
+        if (typeof client.getCollections !== 'function') return out;
+        try {
+            const reply = await client.getCollections();
+            const detail = (reply.details || []).find((row) => num(row.category) === 1);
+            const display = (reply.display_slots || [])
+                .find((row) => num(row.slot_type) === 1 && row.display && num(row.display.category) === 1);
+            const displayId = display ? str(display.display.item_id) : '';
+            for (const row of (detail && detail.collections) || []) {
+                out.set(str(row.collection_id), {
+                    starLevel: num(row.star_level),
+                    ownCount: num(row.own_count),
+                    displayed: displayId !== '' && displayId === str(row.collection_id),
+                });
+            }
+        } catch { /* 读不到时界面回落到目录展示，不伪造状态 */ }
+        return out;
     }
 
     async function readDiaries() {
@@ -281,7 +327,8 @@ function createTravelService(deps = {}) {
     async function inviteCall(fn) {
         // 邀请列表撞网关限流 1000032 时退避重试，参数错误不重试。
         let lastError;
-        for (const delay of [0, 400, 800]) {
+        const delays = Array.isArray(deps.invitesRetryDelays) ? deps.invitesRetryDelays : INVITES_RETRY_DELAYS;
+        for (const delay of delays) {
             if (delay) await new Promise((r) => setTimeout(r, delay));
             try { return await fn(); } catch (error) {
                 lastError = error;
@@ -340,13 +387,29 @@ function createTravelService(deps = {}) {
         return owned;
     }
 
-    async function getTravelActivity() {
-        const [data, bagItems, guardDogId, diaries, bookOwned] = await Promise.all([
-            readInfo(), readBagItems(), getGuardDogId(), readDiaries(), readCardBookOwned(),
+    // light=true 是自动化专用 trip 分区：只读旅行信息/守护狗/卡册/邀请名单，
+    // 跳过背包、日记、藏品状态等全量读，避免每轮并发一堆只读 RPC 撞网关限流。
+    async function getTravelActivity(options = {}) {
+        const light = options && options.light === true;
+        const [data, bagItems, guardDogId, diaries, book, collectionState] = await Promise.all([
+            readInfo(),
+            light ? Promise.resolve([]) : readBagItems(),
+            getGuardDogId(),
+            light ? Promise.resolve([]) : readDiaries(),
+            readCardBookOwned(),
+            light ? Promise.resolve(null) : readCollectionState(),
         ]);
+        const bookOwned = book.counts;
         const owned = ownedCardIds(bagItems);
         for (const id of bookOwned.keys()) owned.add(id);
         const counts = countById(bagItems);
+        // 邀请窗口期内（在途且出发未满 1 小时）读名单前先静默 1.5s：
+        // 状态读是本轮第一个请求，名单紧跟其后最容易撞 1000032。
+        const tripBegin = num(data && data.trip && data.trip.begin_time);
+        if (isTravelingData(data) && tripBegin > 0 && getServerTimeSec() < tripBegin + INVITE_WINDOW_SEC) {
+            const quietMs = deps.inviteQuietMs != null ? num(deps.inviteQuietMs) : INVITE_READ_QUIET_MS;
+            if (quietMs > 0) await new Promise((r) => setTimeout(r, quietMs));
+        }
         const invites = await readInvites();
         const now = getServerTimeSec();
         const trip = tripDto(data);
@@ -425,7 +488,7 @@ function createTravelService(deps = {}) {
             }),
             cities: (catalog.cities || []).map((city) => cityDto(city, owned, visitedCities)),
             diaries,
-            collection: collectionDto(data, owned, bookOwned),
+            collection: collectionDto(data, owned, bookOwned, book.claimed, collectionState),
             cards: (catalog.cards || []).map((c) => ({
                 id: str(c.id), name: c.name || '', rarity: num(c.rarity),
                 owned: owned.has(str(c.id)), count: bookOwned.get(str(c.id)) || 0,
@@ -576,8 +639,84 @@ function createTravelService(deps = {}) {
     }
 
     async function claimTravelInitialItem() {
-        const reply = await client.claimInitialItem();
-        return { ok: true, data: reply.data || reply || null };
+        try {
+            const reply = await client.claimInitialItem();
+            return { ok: true, alreadyClaimed: false, data: reply.data || reply || null };
+        } catch (error) {
+            // 1049017「已领取」是终态：转成 alreadyClaimed，自动化据此不再每轮重发。
+            const message = String((error && error.message) || error);
+            if (/1049017|已领取|已领过/.test(message)) return { ok: true, alreadyClaimed: true, data: null };
+            throw error;
+        }
+    }
+
+    // 图鉴进度只读快照（自动化用）：已收集种类 / 已领档位 / 达标未领档位。
+    async function getBookProgress() {
+        const book = await readCardBookOwned();
+        const ownedCount = (catalog.cards || []).filter((c) => book.counts.has(str(c.id))).length;
+        const claimable = (catalog.collection_rewards || [])
+            .map((r) => num(r.target))
+            .filter((target) => target > 0 && ownedCount >= target && !book.claimed.has(target))
+            .sort((a, b) => a - b);
+        return { owned: ownedCount, claimed: [...book.claimed].sort((a, b) => a - b), claimable };
+    }
+
+    async function claimBookProgressReward(targetInput) {
+        const target = num(targetInput);
+        const valid = new Set((catalog.collection_rewards || []).map((r) => num(r.target)));
+        if (!valid.has(target)) throw new Error(`无效的图鉴进度档位: ${targetInput}`);
+        try {
+            const reply = await client.claimBookProgressReward(target);
+            const claimed = ((reply.album && reply.album.claimed) || []).map(num).filter(Boolean);
+            return {
+                ok: true,
+                alreadyClaimed: false,
+                target,
+                claimed: claimed.length ? claimed : [target],
+                items: (reply.items || []).map((item) => ({
+                    id: str(item.id), count: num(item.count),
+                    name: itemNames[str(item.id)] || '',
+                })),
+            };
+        } catch (error) {
+            const message = String((error && error.message) || error);
+            if (/已领取|已领过|already|重复/.test(message)) {
+                return { ok: true, alreadyClaimed: true, target, claimed: [target], items: [] };
+            }
+            throw error;
+        }
+    }
+
+    // 文创藏品自动激活候选：目录内藏品、0 星、已拥有至少 1 份本体。
+    // 只激活（0→1 星）不升星；材料/解锁条件由服务端判定，拒绝时自动化跳过该件。
+    async function getCollectionActivationCandidates() {
+        const state = await readCollectionState();
+        return (catalog.collections || [])
+            .map((c) => ({ id: str(c.id), name: c.name || '', real: state.get(str(c.id)) }))
+            .filter((row) => row.real && row.real.starLevel === 0 && row.real.ownCount >= 1)
+            .map((row) => ({ id: row.id, name: row.name, starLevel: 0, ownCount: row.real.ownCount }));
+    }
+
+    async function activateCollection(collectionId) {
+        const id = str(collectionId);
+        const state = await readCollectionState();
+        const real = state.get(id);
+        if (!real || real.starLevel !== 0) return { ok: true, skipped: true, id, starLevel: real ? real.starLevel : 0 };
+        const reply = await client.upgradeCollection(id);
+        return { ok: true, id, starLevel: num(reply.star_level), ownCount: num(reply.own_count) };
+    }
+
+    // 手动升星（面板用）：与激活同一协议，星级上限/材料由服务端判定。
+    async function upgradeCollection(collectionId) {
+        const reply = await client.upgradeCollection(str(collectionId));
+        return { ok: true, id: str(collectionId), starLevel: num(reply.star_level), ownCount: num(reply.own_count) };
+    }
+
+    async function setCollectionDisplay(collectionId, displayed) {
+        const target = displayed ? str(collectionId) : '0';
+        const reply = await client.switchCollectionDisplay(target);
+        const display = reply.display_slot && reply.display_slot.display;
+        return { ok: true, displayItemId: display ? str(display.item_id) : target };
     }
 
     async function claimTravelLetter() {
@@ -668,6 +807,13 @@ function createTravelService(deps = {}) {
 
     return {
         getTravelActivity,
+        getTravelTrip: () => getTravelActivity({ light: true }),
+        getBookProgress,
+        claimBookProgressReward,
+        getCollectionActivationCandidates,
+        activateCollection,
+        upgradeCollection,
+        setCollectionDisplay,
         getTravelMap,
         getTravelDiaries,
         getTravelPass,

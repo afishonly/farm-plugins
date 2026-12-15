@@ -1041,3 +1041,117 @@ describe('同游联动', () => {
         assert.equal(bichon.name, '比熊犬');
     });
 });
+
+describe('图鉴进度 / 文创藏品 / 防限流（1.2.38）', () => {
+    const NOW = Date.UTC(2026, 11, 15, 8, 0, 0) / 1000;
+    function collectDeps() {
+        const calls = [];
+        const deps = {
+            getTravelActivity: async () => ({
+                settlePending: false, trip: { remainingSec: 0 }, letters: [], dogs: [],
+                foods: [], toys: [], invites: { sent: [], received: [] }, cards: [],
+            }),
+            getTravelPass: async () => ({ claimable: [] }),
+            claimTravelLetter: async () => ({ rewards: [] }),
+            claimTravelSettle: async () => ({ ok: true }),
+            claimTravelPass: async () => ({ claimed: [] }),
+            claimTravelInitialItem: async () => { calls.push('initial'); return { ok: true, alreadyClaimed: true }; },
+            initialClaimState: { done: false },
+            getBookProgress: async () => { calls.push('book-read'); return { owned: 12, claimed: [5], claimable: [10] }; },
+            claimBookProgressReward: async (target) => { calls.push(['book-claim', target]); return { ok: true, target, items: [{ id: '1002', name: '点券', count: 200 }] }; },
+            getCollectionActivationCandidates: async () => { calls.push('coll-read'); return [{ id: '730011', name: '麻到成功' }]; },
+            activateCollection: async (id) => { calls.push(['activate', id]); return { ok: true, id, starLevel: 1 }; },
+            collectCheckState: { lastAt: 0 },
+            getServerTimeSec: () => NOW,
+            log: () => {},
+            sleep: async () => {},
+        };
+        return { deps, calls };
+    }
+    const auto = { travel_auto_enabled: true, travel_auto_claim_letter: true, travel_companion_role: 'none' };
+
+    it('图鉴/藏品默认开：缺键也领，30 分钟内第二轮节流跳过', async () => {
+        const { deps, calls } = collectDeps();
+        const first = await runTravelAutomation(auto, deps);
+        assert.equal(first.bookProgress, 1);
+        assert.equal(first.collections, 1);
+        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'book-claim' && c[1] === 10));
+        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'activate'));
+        const second = await runTravelAutomation(auto, deps);
+        assert.equal(second.bookProgress, 0);
+        assert.equal(calls.filter((c) => c === 'book-read').length, 1);
+    });
+
+    it('显式关掉两个开关则不读不领；初始道具已领取只发一次', async () => {
+        const { deps, calls } = collectDeps();
+        await runTravelAutomation({ ...auto, travel_auto_claim_book_progress: false, travel_auto_activate_collection: false }, deps);
+        assert.ok(!calls.includes('book-read') && !calls.includes('coll-read'));
+        await runTravelAutomation(auto, deps);
+        assert.equal(calls.filter((c) => c === 'initial').length, 1);
+    });
+
+    it('服务层：图鉴三态与可领档位、藏品候选只取 0 星已拥有', async () => {
+        const catalog = {
+            cards: Array.from({ length: 12 }, (_, i) => ({ id: 1700001 + i })),
+            collection_rewards: [{ target: 5, item_id: 1002, count: 200 }, { target: 10, item_id: 1002, count: 200 }, { target: 20, item_id: 1002, count: 300 }],
+            collections: [{ id: 730011, name: '麻到成功' }, { id: 730012, name: '京彩亮相' }],
+            cities: [], dogs: [], foods: [], toys: [], letters: [], item_names: { 1002: '点券' },
+        };
+        const client = {
+            getCardBook: async () => ({
+                cards: catalog.cards.map((c) => ({ card_id: c.id, count: 1 })),
+                albums: [{ book: 1, claimed: [5] }],
+            }),
+            getCollections: async () => ({
+                details: [{ category: 1, collections: [
+                    { collection_id: 730011, star_level: 0, own_count: 2 },
+                    { collection_id: 730012, star_level: 1, own_count: 0 },
+                ] }],
+                display_slots: [{ slot_type: 1, display: { category: 1, item_id: 730012, pedestal_id: 0 } }],
+            }),
+            getTravelInfo: async () => ({ data: {} }),
+            listSentInvites: async () => ({ invites: [] }),
+            listReceivedInvites: async () => ({ invites: [] }),
+            claimBookProgressReward: async (target) => ({ items: [{ id: 1002, count: 200 }], album: { book: 1, claimed: [5, target] } }),
+        };
+        const svc = createTravelService({ client, catalog, getServerTimeSec: () => NOW, inviteQuietMs: 0 });
+        const progress = await svc.getBookProgress();
+        assert.deepEqual(progress, { owned: 12, claimed: [5], claimable: [10] });
+        const candidates = await svc.getCollectionActivationCandidates();
+        assert.deepEqual(candidates.map((c) => c.id), ['730011']);
+        const state = await svc.getTravelActivity();
+        assert.deepEqual(state.collection.rewards.map((r) => r.state), ['claimed', 'claimable', 'locked']);
+        assert.equal(state.collection.items[1].activated, true);
+        assert.equal(state.collection.items[1].displayed, true);
+        const claimed = await svc.claimBookProgressReward(10);
+        assert.deepEqual(claimed.claimed, [5, 10]);
+        await assert.rejects(() => svc.claimBookProgressReward(7), /无效的图鉴进度档位/);
+    });
+
+    it('trip 轻读不打背包/日记/藏品，邀请名单限流退避重试', async () => {
+        let bagReads = 0; let diaryReads = 0; let collectionReads = 0; let inviteTries = 0;
+        const client = {
+            getCardBook: async () => ({ cards: [], albums: [] }),
+            getCollections: async () => { collectionReads++; return { details: [], display_slots: [] }; },
+            getTravelInfo: async () => ({ data: {} }),
+            getDiaries: async () => { diaryReads++; return { diaries: [] }; },
+            listSentInvites: async () => {
+                inviteTries++;
+                if (inviteTries < 3) throw new Error('code=1000032 网络繁忙，请稍候再试');
+                return { invites: [] };
+            },
+            listReceivedInvites: async () => ({ invites: [] }),
+        };
+        const svc = createTravelService({
+            client, getServerTimeSec: () => NOW, inviteQuietMs: 0,
+            invitesRetryDelays: [0, 1, 1, 1],
+            getBagItems: async () => { bagReads++; return []; },
+        });
+        const state = await svc.getTravelTrip();
+        assert.equal(bagReads, 0);
+        assert.equal(diaryReads, 0);
+        assert.equal(collectionReads, 0);
+        assert.equal(inviteTries, 3);
+        assert.equal(state.invites.degraded, false);
+    });
+});

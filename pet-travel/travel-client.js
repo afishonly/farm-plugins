@@ -15,6 +15,7 @@ const fs = require('node:fs');
 
 const TRAVEL_SERVICE = 'gamepb.travelpb.TravelService';
 const CARDBOOK_SERVICE = 'gamepb.cardbookpb.CardBookService';
+const COLLECTION_SERVICE = 'gamepb.collectionpb.CollectionService';
 
 // SendInvite / AcceptInvite / RefuseInvite 的 uid 不是 int64 字段，
 // 而是 bytes 里手工塞的 varint（抓包 94cc8ae003 解出 uid 1006806548）。
@@ -86,13 +87,14 @@ function loadRoot(protoDir) {
     const root = new protobuf.Root();
     const travelProto = path.join(protoDir, 'travel.proto');
     const cardbookProto = path.join(protoDir, 'cardbook.proto');
-    for (const file of [travelProto, cardbookProto]) {
+    const collectionProto = path.join(protoDir, 'collection.proto');
+    for (const file of [travelProto, cardbookProto, collectionProto]) {
         if (!fs.existsSync(file)) throw new Error(`旅行协议文件缺失：${file}`);
     }
     // keepCase 必须开：协议字段是 snake_case（dog_id / letter_state），
     // 不开时 protobufjs 会把字段名转成 camelCase，create() 塞 snake_case
     // 会被静默丢掉、编出空包。宿主 proto.js 也是 keepCase: true。
-    root.loadSync([travelProto, cardbookProto], { keepCase: true });
+    root.loadSync([travelProto, cardbookProto, collectionProto], { keepCase: true });
     root.resolveAll();
     cachedRoot = root;
     cachedRootDir = protoDir;
@@ -196,6 +198,11 @@ function createTravelClient(options = {}) {
         claimCardGift: (message) => call(CARDBOOK_SERVICE, 'ClaimCardGift', 'gamepb.cardbookpb.ClaimCardGiftRequest', 'gamepb.cardbookpb.ClaimCardGiftReply', { message: String(message) }),
         agreeCardRequest: (message) => call(CARDBOOK_SERVICE, 'AgreeCardRequest', 'gamepb.cardbookpb.AgreeCardRequestRequest', 'gamepb.cardbookpb.AgreeCardRequestReply', { message: String(message) }),
         rejectCardRequest: (message) => call(CARDBOOK_SERVICE, 'RejectCardRequest', 'gamepb.cardbookpb.RejectCardRequestRequest', 'gamepb.cardbookpb.RejectCardRequestReply', { message: String(message) }),
+        claimBookProgressReward: (target) => call(CARDBOOK_SERVICE, 'ClaimBookProgressReward', 'gamepb.cardbookpb.ClaimBookProgressRewardRequest', 'gamepb.cardbookpb.ClaimBookProgressRewardReply', { reward: Number(target), book: 1 }),
+        // ---- CollectionService（文创藏品 category=1）----
+        getCollections: () => call(COLLECTION_SERVICE, 'GetCollections', 'gamepb.collectionpb.GetCollectionsRequest', 'gamepb.collectionpb.GetCollectionsReply', { categories: [1] }),
+        upgradeCollection: (collectionId) => call(COLLECTION_SERVICE, 'UpgradeCollection', 'gamepb.collectionpb.UpgradeCollectionRequest', 'gamepb.collectionpb.UpgradeCollectionReply', { category: 1, collection_id: Number(collectionId) }),
+        switchCollectionDisplay: (itemId, pedestalId = 0) => call(COLLECTION_SERVICE, 'SwitchSceneDisplay', 'gamepb.collectionpb.SwitchSceneDisplayRequest', 'gamepb.collectionpb.SwitchSceneDisplayReply', { display_slot: { slot_type: 1, display: { category: 1, item_id: Number(itemId), pedestal_id: Number(pedestalId) } } }),
         // ---- 工具 ----
         encodeVarintBytes,
         decodeVarintBytes,
@@ -203,4 +210,4 @@ function createTravelClient(options = {}) {
     };
 }
 
-module.exports = { createTravelClient, encodeVarintBytes, decodeVarintBytes, toPlain, TRAVEL_SERVICE, CARDBOOK_SERVICE };
+module.exports = { createTravelClient, encodeVarintBytes, decodeVarintBytes, toPlain, TRAVEL_SERVICE, CARDBOOK_SERVICE, COLLECTION_SERVICE };

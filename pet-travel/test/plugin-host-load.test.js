@@ -126,7 +126,7 @@ describe('插件宿主加载（真实 plugin-host.js）', { skip: !hostAvailable
         }
     });
 
-    it('list()：前端入口由宿主拼成 /plugins/pet-travel/frontend/plugin.js，自动化开关默认全关', () => {
+    it('list()：前端入口由宿主拼成 /plugins/pet-travel/frontend/plugin.js，自动化开关：图鉴/藏品默认开，其余默认关', () => {
         const { tmpDir, host } = makeHost('main');
         try {
             const items = host.list();
@@ -139,8 +139,11 @@ describe('插件宿主加载（真实 plugin-host.js）', { skip: !hostAvailable
             assert.equal(item.window.start, 1796954400);
             assert.equal(item.window.end, 1799510399);
             assert.ok(Array.isArray(item.automation));
-            assert.equal(item.automation.length, 10);
-            for (const sw of item.automation) assert.equal(sw.default, false, `开关 ${sw.key} 默认应为关闭`);
+            assert.equal(item.automation.length, 12);
+            for (const sw of item.automation) {
+                const expectDefault = ['travel_auto_claim_book_progress', 'travel_auto_activate_collection'].includes(sw.key);
+                assert.equal(sw.default, expectDefault, `开关 ${sw.key} 默认应为 ${expectDefault}`);
+            }
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
