@@ -9,6 +9,11 @@
       "default": true,
       "key": "qiongniang_auto_brew_sell",
       "label": "琼酿换万金：自动酿造并分享出售"
+    },
+    {
+      "default": true,
+      "key": "qiongniang_auto_buy_seed",
+      "label": "琼酿换万金：商店自动买黑布林种子（点券礼包）"
     }
   ],
   "domain": "farm",
@@ -20,7 +25,7 @@
   "groupId": 2026121700,
   "id": "qiongniang",
   "name": "琼酿换万金",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "window": {
     "end": 1798214399,
     "start": 1797573600

@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const TRAVEL_SERVICE = 'gamepb.travelpb.TravelService';
 const CARDBOOK_SERVICE = 'gamepb.cardbookpb.CardBookService';
 const COLLECTION_SERVICE = 'gamepb.collectionpb.CollectionService';
+const ACTIVITY_SERVICE = 'gamepb.activitypb.ActivityService';
 
 // SendInvite / AcceptInvite / RefuseInvite 的 uid 不是 int64 字段，
 // 而是 bytes 里手工塞的 varint（抓包 94cc8ae003 解出 uid 1006806548）。
@@ -187,6 +188,8 @@ function createTravelClient(options = {}) {
             return call(TRAVEL_SERVICE, 'PlaceItem', 'gamepb.travelpb.PlaceItemRequest', 'gamepb.travelpb.PlaceItemReply', payload);
         },
         buyGoods: (goodsId, num = 1) => call(TRAVEL_SERVICE, 'BuyGoods', 'gamepb.travelpb.BuyGoodsRequest', 'gamepb.travelpb.BuyGoodsReply', { goods_id: Number(goodsId), num: Number(num) }, true),
+        // 战令 Operate：101 查询档位、76 领取全部可领档（抓包实证）。
+        operatePass: (activityId, operateType) => call(ACTIVITY_SERVICE, 'Operate', 'gamepb.travelpb.PassOperateRequest', 'gamepb.travelpb.PassOperateReply', { activity_id: Number(activityId), operate_type: Number(operateType) }),
         // ---- CardBookService ----
         getCardBook: (bookId = 1) => call(CARDBOOK_SERVICE, 'GetCardBook', 'gamepb.cardbookpb.GetCardBookRequest', 'gamepb.cardbookpb.GetCardBookReply', { book_id: bookId, field_2: 0 }),
         getDailyQuota: () => callEmpty(CARDBOOK_SERVICE, 'GetDailyQuota', 'gamepb.cardbookpb.GetDailyQuotaReply'),

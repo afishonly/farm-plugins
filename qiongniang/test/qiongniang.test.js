@@ -134,7 +134,7 @@ describe('runTick', () => {
         const client = fakeClient([reply({})]);
         const svc = createService({ client, getBagItems: async () => [], nowSec: () => NOW });
         assert.equal((await svc.runTick(
-            { qiongniang_auto_claim_seed: false, qiongniang_auto_brew_sell: false })).skipped, 'disabled');
+            { qiongniang_auto_claim_seed: false, qiongniang_auto_brew_sell: false, qiongniang_auto_buy_seed: false })).skipped, 'disabled');
         const svc2 = createService({ client, getBagItems: async () => [], nowSec: () => ACTIVITY_BEGIN - 1 });
         assert.equal((await svc2.runTick({})).skipped, 'inactive');
         assert.deepEqual(client.calls, []);
@@ -157,9 +157,24 @@ describe('runTick', () => {
             client, getBagItems: async () => [], nowSec: () => NOW,
             getAccountKey: () => account,
         });
-        await svc.runTick({ qiongniang_auto_brew_sell: false }, async () => {});
+        await svc.runTick({ qiongniang_auto_brew_sell: false, qiongniang_auto_buy_seed: false }, async () => {});
         account = 'b';
-        await svc.runTick({ qiongniang_auto_brew_sell: false }, async () => {});
+        await svc.runTick({ qiongniang_auto_brew_sell: false, qiongniang_auto_buy_seed: false }, async () => {});
         assert.equal(client.calls.filter(c => c === 'claim').length, 2);
+    });
+});
+
+describe('buySeedPack', () => {
+    it('点券礼包价格/限购核对后购买，限购满不买', async () => {
+        const client = fakeClient([reply({ claimed: true })]);
+        let bought = 0;
+        client.listSeedGoods = async () => [{ goods_id: 10007, price: { id: 1002, count: 60 }, limit: { limit_type: 1, bought_num: 0, limit_count: 1 } }];
+        client.purchaseGoods = async () => { bought++; return {}; };
+        const svc = createService({ client, getBagItems: async () => [], nowSec: () => NOW });
+        assert.equal((await svc.buySeedPack()).bought, true);
+        assert.equal(bought, 1);
+        client.listSeedGoods = async () => [{ goods_id: 10007, price: { id: 1002, count: 60 }, limit: { limit_type: 1, bought_num: 1, limit_count: 1 } }];
+        assert.equal((await svc.buySeedPack()).skipped, 'limit-reached');
+        assert.equal(bought, 1);
     });
 });

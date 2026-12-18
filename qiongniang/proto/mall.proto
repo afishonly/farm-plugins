@@ -1,0 +1,23 @@
+syntax = "proto3";
+package gamepb.mallpb;
+// 商店黑布林种子礼包（2026-12-18 抓包 55_11.har 实证）：
+// slot5 商品 10007 黑布林点券礼包 {20017x12} 价 {1002点券,60}
+// limit{type1每日,count1}；10008 钻石礼包 {20017x12} 价{1004钻石,60}
+// limit{type4,count6}。Purchase{goods_id,count} 回包奖励种子x12。
+message QnMallItem { int64 id = 1; int64 count = 2; }
+message QnMallLimit { int64 limit_type = 1; int64 bought_num = 2; int64 limit_count = 3; }
+message QnMallGoods {
+    int64 goods_id = 1;
+    string name = 2;
+    int64 type = 3;
+    repeated QnMallItem items = 4;
+    QnMallItem price = 5;
+    QnMallLimit limit = 7;
+    bool is_limited = 8;
+    int64 end_time = 11;
+    bool enabled = 12;
+}
+message QnGetMallListRequest { int64 slot_type = 1; }
+message QnGetMallListReply { repeated bytes goods_list = 1; int64 timestamp = 2; }
+message QnPurchaseRequest { int64 goods_id = 1; int64 count = 2; }
+message QnPurchaseReply { int64 goods_id = 1; int64 count = 2; }

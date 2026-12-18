@@ -71,7 +71,7 @@ function loadRoot(protoDir) {
     if (cachedRoot) return cachedRoot;
     const protobuf = require('protobufjs');
     const root = new protobuf.Root();
-    const files = [path.join(protoDir, 'qiongniang.proto'), path.join(protoDir, 'share.proto')];
+    const files = [path.join(protoDir, 'qiongniang.proto'), path.join(protoDir, 'share.proto'), path.join(protoDir, 'mall.proto')];
     for (const f of files) if (!fs.existsSync(f)) throw new Error(`琼酿协议文件缺失：${f}`);
     root.loadSync(files, { keepCase: true });
     root.resolveAll();
@@ -135,6 +135,23 @@ function createClient(options = {}) {
                 field_1: SHARE_SOURCE, field_4: SHARE_SCENE,
             })).finish());
             await sendMsg('gamepb.sharepb.ShareService', 'ReportShare', body);
+        },
+        async listSeedGoods() {
+            if (!sendMsg) throw new Error('琼酿协议客户端未接通宿主连接');
+            const reqType = lookup('gamepb.mallpb.QnGetMallListRequest');
+            const body = Buffer.from(reqType.encode(reqType.create({ slot_type: 5 })).finish());
+            const { body: replyBody } = await sendMsg('gamepb.mallpb.MallService', 'GetMallListBySlotType', body, 20000);
+            const reply = lookup('gamepb.mallpb.QnGetMallListReply').decode(replyBody || []);
+            const goodsType = lookup('gamepb.mallpb.QnMallGoods');
+            return (reply.goods_list || []).map(raw => toPlain(goodsType.decode(raw)));
+        },
+        async purchaseGoods(goodsId, count = 1) {
+            if (!sendMsg) throw new Error('琼酿协议客户端未接通宿主连接');
+            const reqType = lookup('gamepb.mallpb.QnPurchaseRequest');
+            const body = Buffer.from(reqType.encode(reqType.create({ goods_id: goodsId, count })).finish());
+            const { body: replyBody } = await sendMsg('gamepb.mallpb.MallService', 'Purchase', body, 20000);
+            return replyBody && replyBody.length
+                ? toPlain(lookup('gamepb.mallpb.QnPurchaseReply').decode(replyBody)) : {};
         },
     };
 }
@@ -313,8 +330,9 @@ function createService(deps = {}) {
     async function runTick(automation, pause) {
         const cfg = automation || {};
         const claimOn = cfg.qiongniang_auto_claim_seed !== false;
+        const buyOn = cfg.qiongniang_auto_buy_seed !== false;
         const brewOn = cfg.qiongniang_auto_brew_sell !== false;
-        if (!claimOn && !brewOn) return { skipped: 'disabled' };
+        if (!claimOn && !brewOn && !buyOn) return { skipped: 'disabled' };
         const now = nowSec();
         if (now < ACTIVITY_BEGIN || now >= ACTIVITY_END) return { skipped: 'inactive' };
         const result = { actions: [] };
@@ -324,6 +342,17 @@ function createService(deps = {}) {
             result.actions.push(r.alreadyClaimed ? '今日种子已领' : '领取黑布林种子');
             log('活动', `琼酿换万金：${result.actions[result.actions.length - 1]}`, { module: 'activity' });
             state = await getState();
+        }
+        if (buyOn) {
+            try {
+                const r = await buySeedPack();
+                if (r.bought) {
+                    result.actions.push('商店购买黑布林种子×12（60点券）');
+                    log('活动', '琼酿换万金：商店购买黑布林种子×12（60点券）', { module: 'activity' });
+                }
+            } catch (error) {
+                log('活动', `琼酿换万金：商店买种子失败: ${(error && error.message) || error}`, { module: 'activity' });
+            }
         }
         if (brewOn && (state.started || state.finished || state.fruitIngredients.length)) {
             const r = await brewAndSell(pause);
@@ -338,7 +367,24 @@ function createService(deps = {}) {
         return result;
     }
 
-    return { getState, claimSeed, brewAndSell, runTick, client };
+    // 商店自动买种子：只买点券礼包 10007（60点券/12颗/每日限1，
+    // 抓包实证）；钻石礼包 10008（60钻石/限6）不自动买。
+    // 买前核对列表价格/货币/限购已购数，任一不符不买。
+    async function buySeedPack() {
+        if (typeof client.listSeedGoods !== 'function') return { skipped: 'no-mall' };
+        const goods = (await client.listSeedGoods()).find(g => num(g.goods_id) === 10007);
+        if (!goods) return { skipped: 'not-found' };
+        const price = goods.price || {};
+        const limit = goods.limit || {};
+        if (num(price.id) !== 1002 || num(price.count) > 60) return { skipped: 'price-changed' };
+        if (num(limit.limit_count) > 0 && num(limit.bought_num) >= num(limit.limit_count)) {
+            return { skipped: 'limit-reached' };
+        }
+        await client.purchaseGoods(10007, 1);
+        return { bought: true, goodsId: 10007, cost: num(price.count), currencyId: 1002, seeds: 12 };
+    }
+
+    return { getState, claimSeed, brewAndSell, buySeedPack, runTick, client };
 }
 
 function safeRequire(p) {
@@ -373,7 +419,7 @@ function createAutomation(ctx) {
 
     function isEnabled() {
         const cfg = getAutomation() || {};
-        return cfg.qiongniang_auto_claim_seed !== false || cfg.qiongniang_auto_brew_sell !== false;
+        return cfg.qiongniang_auto_claim_seed !== false || cfg.qiongniang_auto_brew_sell !== false || cfg.qiongniang_auto_buy_seed !== false;
     }
 
     async function runTick() {

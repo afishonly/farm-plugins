@@ -332,3 +332,49 @@ repeated Item rewards = 1;
 // 76 = 领取档位（growth_fund_claim，实测把 tier1 的 state 从 2 推到 3）
 // 请求体只有 activity_id + operate_type，没有额外参数。
 // 战令的读取与领取由插件 service 经宿主的 activity 服务完成，不在这里定义。
+
+// 战令（2026-12-18 抓包 0_54_24.har / 55_11.har 实证）：
+// Operate 101 查询、76 领取全部可领档，请求只有 activity_id+operate_type。
+// 回包 group(3).growth_fund(122)：2=进阶价{1004,360}、3=档位列表、
+// 4=当前积分、5=当前等级、6=进阶解锁标记、7=免费档数、8=积分物品。
+// 档位：1=档号、2=条件{1:积分,2:9192,3:所需积分,4:1}、3=免费奖励、
+// 4=state(1未达成/2可领/3已领)、5=进阶奖励、6=1。
+message PassOperateRequest {
+int64 activity_id = 1;
+int64 operate_type = 2;
+}
+message PassTierCondition {
+string name = 1;
+int64 item_id = 2;
+int64 points = 3;
+int64 field_4 = 4;
+}
+message PassTier {
+int64 tier = 1;
+PassTierCondition condition = 2;
+repeated Item rewards = 3;
+int64 state = 4;
+repeated Item advanced_rewards = 5;
+int64 field_6 = 6;
+}
+message PassGrowthFund {
+Item advanced_price = 2;
+repeated PassTier tiers = 3;
+int64 points = 4;
+int64 level = 5;
+int64 advanced_unlocked = 6;
+int64 free_tier_count = 7;
+int64 points_item_id = 8;
+}
+message PassActivityNode {
+PassGrowthFund growth_fund = 122;
+}
+message PassOperateReply {
+int64 activity_id = 1;
+int64 operate_type = 2;
+PassActivityNode group = 3;
+PassClaimResult claim_result = 176;
+}
+message PassClaimResult {
+repeated Item rewards = 2;
+}

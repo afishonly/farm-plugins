@@ -545,32 +545,34 @@ function createTravelService(deps = {}) {
         return { diaries: await readDiaries() };
     }
 
-    // 川蜀纪行战令（成长基金）：40 档，档位 i 需积分 1000×(i-1)。
-    // tier.state：1=未达成 / 2=可领取 / 3=已领取。Operate 76 一次领掉全部可领档。
+    // 川蜀纪行战令（成长基金）：40 档，档位 i 需积分 700×(i-1)
+    // （2026-12-18 抓包实证，旧注释 1000 步长有误）。
+    // tier.state：1=未达成 / 2=可领取 / 3=已领取。Operate 101 查询、
+    // 76 一次领掉全部可领档。宿主 List 回包不含 growth_fund(122)，
+    // 旧解析恒读到 0 分/无可领档，自动化从未真正领过；改插件直连
+    // Operate 101 解析 group.growth_fund。
+    const OPERATE_QUERY_PASS = 101;
     async function getTravelPass() {
         const tiers = [];
         let points = 0;
         let advancedUnlocked = false;
-        if (listActivityGroups) {
+        if (client && typeof client.operatePass === 'function') {
             try {
-                const groups = await listActivityGroups();
-                const list = Array.isArray(groups) ? groups : (groups && groups.list) || [];
-                const group = list.find((g) => num(g && (g.activity_id ?? g.id)) === ACTIVITY_ID
-                    || num(g && (g.group_id ?? g.activity_group_id)) === ACTIVITY_GROUP_ID);
-                const fund = group && (group.growth_fund || group.growthFund || (group.data && group.data.growth_fund));
+                const reply = await client.operatePass(ACTIVITY_ID, OPERATE_QUERY_PASS);
+                const fund = reply && reply.group && reply.group.growth_fund;
                 if (fund) {
-                    points = num(fund.points ?? fund.point ?? fund.total_points);
-                    advancedUnlocked = !!fund.advanced_unlocked;
-                    const fundTiers = fund.tiers || fund.tier_list || [];
-                    for (let i = 1; i <= PASS_TIER_COUNT; i++) {
-                        const row = fundTiers.find((t) => num(t.tier ?? t.level ?? t.index) === i) || {};
+                    points = num(fund.points);
+                    advancedUnlocked = num(fund.advanced_unlocked) > 0;
+                    for (const row of (fund.tiers || [])) {
                         tiers.push({
-                            tier: i,
-                            points: PASS_TIER_POINTS_STEP * (i - 1),
+                            tier: num(row.tier),
+                            points: num(row.condition && row.condition.points),
                             state: num(row.state) || 1,
-                            rewards: (row.rewards || row.items || []).map(itemDto),
+                            rewards: (row.rewards || []).map(itemDto),
+                            advancedRewards: (row.advanced_rewards || []).map(itemDto),
                         });
                     }
+                    tiers.sort((a, b) => a.tier - b.tier);
                 }
             } catch (err) {
                 log('川蜀纪行战令读取失败', String((err && err.message) || err));
@@ -578,7 +580,7 @@ function createTravelService(deps = {}) {
         }
         if (!tiers.length) {
             for (let i = 1; i <= PASS_TIER_COUNT; i++) {
-                tiers.push({ tier: i, points: PASS_TIER_POINTS_STEP * (i - 1), state: 1, rewards: [] });
+                tiers.push({ tier: i, points: 700 * (i - 1), state: 1, rewards: [] });
             }
         }
         return {
@@ -591,6 +593,11 @@ function createTravelService(deps = {}) {
     }
 
     async function claimTravelPass() {
+        if (client && typeof client.operatePass === 'function') {
+            const result = await client.operatePass(ACTIVITY_ID, OPERATE_CLAIM_TIERS);
+            const rewards = ((result && result.claim_result && result.claim_result.rewards) || []).map(itemDto);
+            return { ok: true, rewards, claimed: rewards, result: result || null };
+        }
         if (!operateActivity) throw new Error('宿主未提供 activity Operate 能力，无法领取战令');
         const result = await operateActivity(ACTIVITY_ID, OPERATE_CLAIM_TIERS);
         return { ok: true, result: result || null };
