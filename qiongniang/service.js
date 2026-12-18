@@ -96,8 +96,9 @@ function createClient(options = {}) {
         if (!sendMsg) throw new Error('琼酿协议客户端未接通宿主连接');
         const reqType = lookup(requestType);
         const body = Buffer.from(reqType.encode(reqType.create(payload)).finish());
-        const opts = expectedErrorCodes && expectedErrorCodes.length ? { expectedErrorCodes } : undefined;
-        const { body: replyBody } = await sendMsg('gamepb.activitypb.ActivityService', 'Operate', body, opts);
+        // 宿主 sendMsgAsync(service, method, body, timeout, options)：
+        // 第 4 参是超时毫秒，传对象会让定时器立即触发报请求超时。
+        const { body: replyBody } = await sendMsg('gamepb.activitypb.ActivityService', 'Operate', body, 20000);
         if (!replyBody || replyBody.length === 0) return {};
         return toPlain(lookup('gamepb.activitypb.QnOperateReply').decode(replyBody));
     }

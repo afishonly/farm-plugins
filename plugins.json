@@ -33,12 +33,12 @@
     {
       "id": "qiongniang",
       "name": "琼酿换万金",
-      "version": "1.0.0",
-      "package": "packages/qiongniang-1.0.0.tar.gz",
-      "sha256": "f48f8493ffdfedbf190fdfae8de8287f0d92194b57867c9fb0b975f97bbb3058",
-      "size": 9483,
+      "version": "1.0.1",
+      "package": "packages/qiongniang-1.0.1.tar.gz",
+      "sha256": "ea41251fe57e0b6e43456c936333967b27fa409ed8a207dcdc2b650215a5e46f",
+      "size": 9543,
       "notes": "2026-12-18 14:00 至 2026-12-25 24:00",
-      "publishedAt": 1797587287451
+      "publishedAt": 1797587605005
     }
   ]
 }
