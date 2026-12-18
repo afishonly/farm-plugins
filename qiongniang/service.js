@@ -227,10 +227,10 @@ function createService(deps = {}) {
     }
 
     async function getState() {
-        const [reply, dailyReply] = await Promise.all([
-            client.query(),
-            typeof client.queryDailySeed === 'function' ? client.queryDailySeed() : null,
-        ]);
+        // 同一 Operate 方法顺序查，避免并发回包串扰。
+        const reply = await client.query();
+        const dailyReply = typeof client.queryDailySeed === 'function'
+            ? await client.queryDailySeed() : null;
         let bag = [];
         try { bag = await getBagItems(); } catch { bag = []; }
         return projectState(reply, bag, nowSec(), dailyReply);
