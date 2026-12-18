@@ -379,7 +379,9 @@ function createService(deps = {}) {
         if (typeof client.listSeedGoods !== 'function') return { skipped: 'no-mall' };
         const key = String(getAccountKey() || '');
         if (key && boughtDateKeyByAccount.get(key) === dateKey()) return { skipped: 'bought-today' };
-        const goods = (await client.listSeedGoods()).find(g => num(g.goods_id) === 10007);
+        const allGoods = await client.listSeedGoods();
+        log('活动', `琼酿换万金：商店列表 ${allGoods.map(g => num(g.goods_id)).join(',')}`, { module: 'activity' });
+        const goods = allGoods.find(g => num(g.goods_id) === 10007);
         if (goods) {
             const price = goods.price || {};
             const limit = goods.limit || {};
