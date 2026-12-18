@@ -96,6 +96,7 @@ const COMPANION_CONFIG_KEYS = [
     'travel_companion_depart_dog',
     'travel_companion_depart_first',
     'travel_companion_dog_pref',
+    'travel_companion_seamless',
 ];
 
 /**
@@ -1040,7 +1041,10 @@ async function runInviter(automation, deps, initialState, ctx) {
     // 排班。比熊现在歇够、或到发车点能歇够的，才占名额；发车点前
     // 歇不够的释放名额让其他小号补位（1.2.36 规则），自己也不出发
     // （狗没歇够，下面的出发判断自然会跳过）。
-    if (departDogName === BICHON_NAME && deps.seamless && typeof deps.seamless.read === 'function') {
+    // 配对同行号（travel_companion_seamless=false）不参与大号排班留车：
+    // 自由两两配对发车不受大号结束时间 hold，也不抢属于/属于2的名额。
+    if (departDogName === BICHON_NAME && automation.travel_companion_seamless !== false
+        && deps.seamless && typeof deps.seamless.read === 'function') {
         try {
             const dog = findDogByName(state, BICHON_NAME);
             const rider = deps.seamless.read();

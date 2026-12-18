@@ -627,6 +627,19 @@ describe('同游联动', () => {
         assert.equal(summary.trip, 0);
     });
 
+    it('排班 hold 豁免：配对号 travel_companion_seamless=false 不等大号、不抢名额', async () => {
+        const riderEnd = NOW_15 + 70 * 60;
+        const store = { claims: [],
+            read: () => ({ riderEnd, updatedAt: NOW_15, claims: store.claims }),
+            claim: () => { throw new Error('配对号不应 claim 留车名额'); } };
+        const { deps } = mockCompanionDeps(baseState(), NOW_15);
+        deps.seamless = store; deps.accountId = '5';
+        const summary = await runTravelAutomation(
+            { ...inviterAuto, travel_companion_seamless: false }, deps);
+        assert.equal(summary.trip, 1);
+        assert.deepEqual(store.claims, []);
+    });
+
     it('排班 hold 回归：发车点还差2小时多也 hold，不因等待太久放行', async () => {
         // 2026-12-14 属于实况：大号约14:01结束、发车点约13:06，
         // 10:50 比熊歇够时离发车点还有2小时多，旧逻辑只 hold 75 分钟内
