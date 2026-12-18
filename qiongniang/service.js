@@ -107,11 +107,11 @@ function createClient(options = {}) {
         query: () => operate('gamepb.activitypb.QnQueryRequest', {
             activity_id: BREW_ACTIVITY_ID, operate_type: OP_QUERY,
         }),
-        // 日种子领取状态单独查活动组回包里的日种子子活动：主活动
-        // 回包 field_22 不是领取标记；直查日种子子活动 cmd7 服务端
-        // 回活动参数错误（2026-12-18 实测），故查组读 children。
+        // 日种子领取状态单独查日种子活动：主活动回包 field_22 不是
+        // 领取标记。直查 cmd7 服务端回活动参数错误（2026-12-18
+        // 实测），查询失败时上层按未领走领取尝试、已领错误码兜底。
         queryDailySeed: () => operate('gamepb.activitypb.QnQueryRequest', {
-            activity_id: GROUP_ACTIVITY_ID, operate_type: OP_QUERY,
+            activity_id: DAILY_ACTIVITY_ID, operate_type: OP_QUERY,
         }),
         claimSeed: () => operate('gamepb.activitypb.QnClaimSeedRequest', {
             activity_id: DAILY_ACTIVITY_ID, operate_type: OP_CLAIM_SEED,
@@ -181,7 +181,8 @@ function projectState(reply, bagItems, nowSec, dailyReply) {
     const brew = data.qingmei_brew || {};
     // 领取状态只读日种子活动（2026121701）回包的
     // qingmei_daily_seed.claimed；主活动 field_22 不是领取标记。
-    const dailyData = findDailySeedData((dailyReply && dailyReply.data) || {});
+    let dailyData = findDailySeedData((dailyReply && dailyReply.data) || {});
+    if (!dailyData.qingmei_daily_seed) dailyData = findDailySeedData(data);
     const dailySeed = dailyData.qingmei_daily_seed || null;
     const claimed = !!(dailySeed && dailySeed.claimed);
     const currentRound = num(brew.current_round);
@@ -241,11 +242,15 @@ function createService(deps = {}) {
     async function getState() {
         // 同一 Operate 方法顺序查，避免并发回包串扰。
         const reply = await client.query();
-        const dailyReply = typeof client.queryDailySeed === 'function'
-            ? await client.queryDailySeed() : null;
+        let dailyReply = null;
+        if (typeof client.queryDailySeed === 'function') {
+            try { dailyReply = await client.queryDailySeed(); } catch { dailyReply = null; }
+        }
         let bag = [];
         try { bag = await getBagItems(); } catch { bag = []; }
-        return projectState(reply, bag, nowSec(), dailyReply);
+        const state = projectState(reply, bag, nowSec(), dailyReply);
+        if (!state.seedClaimed && claimedDateKey() === dateKey()) state.seedClaimed = true;
+        return state;
     }
 
     async function claimSeed() {
