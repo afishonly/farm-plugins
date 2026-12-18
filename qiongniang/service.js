@@ -107,6 +107,11 @@ function createClient(options = {}) {
         query: () => operate('gamepb.activitypb.QnQueryRequest', {
             activity_id: BREW_ACTIVITY_ID, operate_type: OP_QUERY,
         }),
+        // 日种子领取状态只认日种子活动自己的回包：主活动回包里的
+        // field_22 不是领取标记，拿它判已领会误判漏领。
+        queryDailySeed: () => operate('gamepb.activitypb.QnQueryRequest', {
+            activity_id: DAILY_ACTIVITY_ID, operate_type: OP_QUERY,
+        }),
         claimSeed: () => operate('gamepb.activitypb.QnClaimSeedRequest', {
             activity_id: DAILY_ACTIVITY_ID, operate_type: OP_CLAIM_SEED,
             params: { grant_id: DAILY_GRANT_ID },
@@ -158,12 +163,15 @@ function fruitIngredients(items) {
 }
 
 /** 查询回包 → 状态 DTO（纯函数）。 */
-function projectState(reply, bagItems, nowSec) {
+function projectState(reply, bagItems, nowSec, dailyReply) {
     const data = (reply && reply.data) || {};
     const activity = data.activity || {};
     const brew = data.qingmei_brew || {};
-    const dailySeed = data.qingmei_daily_seed || null;
-    const claimed = !!(dailySeed && dailySeed.claimed) || num(activity.field_22) === 1;
+    // 领取状态只读日种子活动（2026121701）回包的
+    // qingmei_daily_seed.claimed；主活动 field_22 不是领取标记。
+    const dailyData = (dailyReply && dailyReply.data) || {};
+    const dailySeed = dailyData.qingmei_daily_seed || null;
+    const claimed = !!(dailySeed && dailySeed.claimed);
     const currentRound = num(brew.current_round);
     const maxRounds = Math.max(1, num(brew.max_rounds) || 3);
     const started = num(brew.base_gold) > 0;
@@ -175,7 +183,7 @@ function projectState(reply, bagItems, nowSec) {
         endTime: num(activity.end_time) || ACTIVITY_END,
         // 今日种子
         seedClaimed: claimed,
-        seedCount: num(activity.field_21) || DAILY_SEED_COUNT,
+        seedCount: num((dailyData.activity || {}).field_21) || num(activity.field_21) || DAILY_SEED_COUNT,
         seedItemId: SEED_ITEM_ID,
         // 我的材料
         fruitItemId: FRUIT_ITEM_ID,
@@ -199,8 +207,19 @@ function createService(deps = {}) {
     const nowSec = typeof deps.nowSec === 'function'
         ? deps.nowSec : () => Math.floor(Date.now() / 1000);
     const log = typeof deps.log === 'function' ? deps.log : () => {};
-    // 本地日键：服务端 field_22/claimed 为准，本地只防同日重复请求刷日志。
-    let claimedDateKey = '';
+    // 本地日键按账号隔离：服务端 claimed 为准，本地只防同日重复请求
+    // 刷日志；拿不到账号键时不用本地缓存，宁可多查服务端也不串号。
+    const claimedDateKeyByAccount = new Map();
+    const getAccountKey = typeof deps.getAccountKey === 'function'
+        ? deps.getAccountKey : () => '';
+    function claimedDateKey() {
+        const key = String(getAccountKey() || '');
+        return key ? (claimedDateKeyByAccount.get(key) || '') : '';
+    }
+    function markClaimedToday() {
+        const key = String(getAccountKey() || '');
+        if (key) claimedDateKeyByAccount.set(key, dateKey());
+    }
 
     function dateKey() {
         const d = new Date(nowSec() * 1000 + 8 * 3600 * 1000);
@@ -208,23 +227,26 @@ function createService(deps = {}) {
     }
 
     async function getState() {
-        const reply = await client.query();
+        const [reply, dailyReply] = await Promise.all([
+            client.query(),
+            typeof client.queryDailySeed === 'function' ? client.queryDailySeed() : null,
+        ]);
         let bag = [];
         try { bag = await getBagItems(); } catch { bag = []; }
-        return projectState(reply, bag, nowSec());
+        return projectState(reply, bag, nowSec(), dailyReply);
     }
 
     async function claimSeed() {
         try {
             const reply = await client.claimSeed();
-            claimedDateKey = dateKey();
+            markClaimedToday();
             const rewards = (Array.isArray(reply.rewards) ? reply.rewards : [])
                 .map(r => ({ itemId: num(r.id), count: num(r.count) }));
             return { claimed: true, alreadyClaimed: false, rewards };
         } catch (error) {
             const code = num(error && error.code);
             if (code === ALREADY_CLAIMED_CODE || String(error && error.message || '').includes(String(ALREADY_CLAIMED_CODE))) {
-                claimedDateKey = dateKey();
+                markClaimedToday();
                 return { claimed: true, alreadyClaimed: true, rewards: [] };
             }
             throw error;
@@ -280,7 +302,7 @@ function createService(deps = {}) {
         if (now < ACTIVITY_BEGIN || now >= ACTIVITY_END) return { skipped: 'inactive' };
         const result = { actions: [] };
         let state = await getState();
-        if (claimOn && !state.seedClaimed && claimedDateKey !== dateKey()) {
+        if (claimOn && !state.seedClaimed && claimedDateKey() !== dateKey()) {
             const r = await claimSeed();
             result.actions.push(r.alreadyClaimed ? '今日种子已领' : '领取黑布林种子');
             log('活动', `琼酿换万金：${result.actions[result.actions.length - 1]}`, { module: 'activity' });
@@ -324,7 +346,11 @@ function createAutomation(ctx) {
             }
             return [];
         };
-        service = createService({ getBagItems, log });
+        service = createService({
+            getBagItems, log,
+            getAccountKey: () => (ctx.env && typeof ctx.env.accountId === 'function'
+                ? ctx.env.accountId() : ''),
+        });
         return service;
     }
 

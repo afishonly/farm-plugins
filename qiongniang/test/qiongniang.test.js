@@ -17,10 +17,12 @@ const NOW = ACTIVITY_BEGIN + 3600;
 function fakeClient(stateQueue) {
     const calls = [];
     let qi = 0;
+    let current = null;
     const nextState = () => stateQueue[Math.min(qi++, stateQueue.length - 1)];
     return {
         calls,
-        query: async () => { calls.push('query'); return nextState(); },
+        query: async () => { calls.push('query'); current = nextState(); return current; },
+        queryDailySeed: async () => { calls.push('queryDaily'); return current; },
         claimSeed: async () => { calls.push('claim'); return { rewards: [{ id: 20017, count: 24 }] }; },
         startBrew: async (ings) => { calls.push(['start', ings]); return {}; },
         continueBrew: async () => { calls.push('continue'); return {}; },
@@ -49,7 +51,7 @@ describe('projectState', () => {
             { id: FRUIT_ITEM_ID, count: 5, uid: 222 },
             { id: REWARD_ITEM_ID, count: 88, uid: 0 },
         ];
-        const s = projectState(reply({ claimed: true }), bag, NOW);
+        const s = projectState(reply({ claimed: true }), bag, NOW, reply({ claimed: true }));
         assert.equal(s.seedClaimed, true);
         assert.equal(s.seedCount, 24);
         assert.equal(s.fruitBalance, 15);
@@ -58,11 +60,12 @@ describe('projectState', () => {
         assert.equal(s.active, true);
     });
 
-    it('field_22=1 也判已领；uid=0 果实不进投入清单', () => {
+    it('field_22=1 不是领取标记，日种子回包未领就判未领；uid=0 果实不进投入清单', () => {
         const s = projectState(
             { data: { activity: { field_21: 24, field_22: 1 }, qingmei_brew: {} } },
-            [{ id: FRUIT_ITEM_ID, count: 3, uid: 0 }], NOW);
-        assert.equal(s.seedClaimed, true);
+            [{ id: FRUIT_ITEM_ID, count: 3, uid: 0 }], NOW,
+            { data: { qingmei_daily_seed: { claimed: false } } });
+        assert.equal(s.seedClaimed, false);
         assert.equal(s.fruitBalance, 3);
         assert.deepEqual(s.fruitIngredients, []);
     });
@@ -97,7 +100,7 @@ describe('runTick', () => {
             nowSec: () => NOW,
         });
         const r = await svc.runTick({}, async () => {});
-        assert.deepEqual(client.calls.filter(c => c !== 'query'), [
+        assert.deepEqual(client.calls.filter(c => c !== 'query' && c !== 'queryDaily'), [
             'claim', ['start', [{ uid: 777, count: 12 }]], 'continue', 'continue', 'share', 'settle',
         ]);
         assert.ok(r.actions.some(a => a.includes('金豆豆×150')));
@@ -107,7 +110,7 @@ describe('runTick', () => {
         const client = fakeClient([reply({ claimed: true })]);
         const svc = createService({ client, getBagItems: async () => [], nowSec: () => NOW });
         const r = await svc.runTick({}, async () => {});
-        assert.deepEqual(client.calls, ['query']);
+        assert.deepEqual(client.calls, ['query', 'queryDaily']);
         assert.deepEqual(r.actions, []);
     });
 
@@ -124,7 +127,7 @@ describe('runTick', () => {
             nowSec: () => NOW,
         });
         await svc.runTick({}, async () => {});
-        assert.deepEqual(client.calls.filter(c => c !== 'query'), ['continue', 'share', 'settle']);
+        assert.deepEqual(client.calls.filter(c => c !== 'query' && c !== 'queryDaily'), ['continue', 'share', 'settle']);
     });
 
     it('开关关掉不跑；活动外不跑', async () => {
@@ -145,5 +148,18 @@ describe('runTick', () => {
         const svc = createService({ client, getBagItems: async () => [], nowSec: () => NOW });
         const r = await svc.claimSeed();
         assert.equal(r.alreadyClaimed, true);
+    });
+
+    it('本地已领日键按账号隔离，换号不串', async () => {
+        let account = 'a';
+        const client = fakeClient([reply({ claimed: false })]);
+        const svc = createService({
+            client, getBagItems: async () => [], nowSec: () => NOW,
+            getAccountKey: () => account,
+        });
+        await svc.runTick({ qiongniang_auto_brew_sell: false }, async () => {});
+        account = 'b';
+        await svc.runTick({ qiongniang_auto_brew_sell: false }, async () => {});
+        assert.equal(client.calls.filter(c => c === 'claim').length, 2);
     });
 });
