@@ -651,8 +651,8 @@ function createTravelService(deps = {}) {
         }
     }
 
-    // 图鉴档位：门槛升序，序号从 1 起。服务端 claimed 与领取请求都用序号，
-    // 不是门槛值（发门槛 10/20/30/40 会被判参数错误，第 1 档发 5 同样不对）。
+    // 图鉴档位：门槛升序，序号从 1 起。服务端 claimed 用序号；领取请求
+    // 官方固定 field1=0 不传档位，服务端按进度逐档发下一档。
     function bookProgressTiers() {
         return (catalog.collection_rewards || [])
             .map((r) => num(r.target)).filter((t) => t > 0).sort((a, b) => a - b);
@@ -671,27 +671,46 @@ function createTravelService(deps = {}) {
         const target = num(targetInput);
         const tier = bookProgressTiers().indexOf(target) + 1;
         if (!tier) throw new Error(`无效的图鉴进度档位: ${targetInput}`);
+        // 固定请求逐档发：每发一次服务端给下一未领档，按回包 claimed
+        // 确认新增；领到目标档停，回包无新增（已领完/未达标）也停。
+        // 上限为目标档序号次（全未领时刚好逐档领满），防异常回包死循环。
+        const book = await readCardBookOwned();
+        let prev = [...book.claimed].sort((a, b) => a - b);
+        const newlyClaimed = [];
+        const items = [];
         try {
-            const reply = await client.claimBookProgressReward(tier);
-            const claimed = ((reply.album && reply.album.claimed) || []).map(num).filter(Boolean);
-            return {
-                ok: true,
-                alreadyClaimed: false,
-                target,
-                tier,
-                claimed: claimed.length ? claimed : [tier],
-                items: (reply.items || []).map((item) => ({
+            for (let attempt = 0; attempt < tier; attempt++) {
+                const reply = await client.claimBookProgressReward();
+                const claimed = [...new Set(((reply.album && reply.album.claimed) || []).map(num).filter(Boolean))].sort((a, b) => a - b);
+                const fresh = claimed.filter((t) => !prev.includes(t));
+                const replyItems = (reply.items || []).map((item) => ({
                     id: str(item.id), count: num(item.count),
                     name: itemNames[str(item.id)] || '',
-                })),
-            };
+                }));
+                if (replyItems.length) {
+                    items.push(...replyItems);
+                    for (const t of fresh) if (!newlyClaimed.includes(t)) newlyClaimed.push(t);
+                }
+                prev = claimed;
+                if (claimed.includes(tier)) break;
+                if (!replyItems.length || !fresh.length) break;
+            }
         } catch (error) {
             const message = String((error && error.message) || error);
-            if (/已领取|已领过|already|重复/.test(message)) {
-                return { ok: true, alreadyClaimed: true, target, tier, claimed: [tier], items: [] };
+            if (!items.length && /已领取|已领过|already|重复/.test(message)) {
+                return { ok: true, alreadyClaimed: true, target, tier, claimed: prev, newlyClaimed: [], items: [] };
             }
             throw error;
         }
+        return {
+            ok: true,
+            alreadyClaimed: !items.length,
+            target,
+            tier,
+            claimed: prev,
+            newlyClaimed: newlyClaimed.sort((a, b) => a - b),
+            items,
+        };
     }
 
     // 文创藏品自动激活候选：目录内藏品、0 星、已拥有至少 1 份本体。

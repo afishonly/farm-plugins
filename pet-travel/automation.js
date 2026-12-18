@@ -673,13 +673,17 @@ async function runTravelAutomation(automation, deps) {
                 if (progress && !claimable.length) {
                     skip('no-book-progress', `图鉴进度已收集 ${number(progress.owned)} 种，暂无达标未领的档位`);
                 }
-                for (const target of claimable) {
+                if (claimable.length) {
+                    // 固定请求逐档发，服务层一次循环领到最高达标档。
+                    const target = claimable[claimable.length - 1];
                     const result = await run(`领取图鉴进度档位 ${target}`, 'claim-book-progress', () => deps.claimBookProgressReward(target));
-                    if (!result) break;
-                    summary.bookProgress++;
-                    const rewardText = (result.items || []).map((item) => `${item.name || item.id}×${item.count}`).join('、');
-                    tlog(`已领取图鉴进度档位 ${target}${rewardText ? `（${rewardText}）` : ''}${result.alreadyClaimed ? '（服务端已领）' : ''}`, 'success', { action: 'claim-book-progress', target });
-                    await pause(STEP_SPACER_MS);
+                    if (result) {
+                        const gained = Array.isArray(result.newlyClaimed) && result.newlyClaimed.length
+                            ? result.newlyClaimed.length : (result.alreadyClaimed ? 0 : 1);
+                        summary.bookProgress += gained;
+                        const rewardText = (result.items || []).map((item) => `${item.name || item.id}×${item.count}`).join('、');
+                        tlog(`已领取图鉴进度档位 ${target}${rewardText ? `（${rewardText}）` : ''}${result.alreadyClaimed ? '（服务端已领）' : ''}`, 'success', { action: 'claim-book-progress', target });
+                    }
                 }
             }
             if (wantCollectionActivate) {

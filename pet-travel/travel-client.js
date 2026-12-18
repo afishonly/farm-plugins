@@ -198,8 +198,8 @@ function createTravelClient(options = {}) {
         claimCardGift: (message) => call(CARDBOOK_SERVICE, 'ClaimCardGift', 'gamepb.cardbookpb.ClaimCardGiftRequest', 'gamepb.cardbookpb.ClaimCardGiftReply', { message: String(message) }),
         agreeCardRequest: (message) => call(CARDBOOK_SERVICE, 'AgreeCardRequest', 'gamepb.cardbookpb.AgreeCardRequestRequest', 'gamepb.cardbookpb.AgreeCardRequestReply', { message: String(message) }),
         rejectCardRequest: (message) => call(CARDBOOK_SERVICE, 'RejectCardRequest', 'gamepb.cardbookpb.RejectCardRequestRequest', 'gamepb.cardbookpb.RejectCardRequestReply', { message: String(message) }),
-        // field1=档位序号 1..5、field2 固定 1（发门槛 5/10/20/30/40 会被判参数错误）。
-        claimBookProgressReward: (tier) => call(CARDBOOK_SERVICE, 'ClaimBookProgressReward', 'gamepb.cardbookpb.ClaimBookProgressRewardRequest', 'gamepb.cardbookpb.ClaimBookProgressRewardReply', { tier: Number(tier), field_2: 1 }),
+        // 官方固定请求：field1=0 不传档位、field2=1，服务端按进度逐档发下一档。
+        claimBookProgressReward: () => call(CARDBOOK_SERVICE, 'ClaimBookProgressReward', 'gamepb.cardbookpb.ClaimBookProgressRewardRequest', 'gamepb.cardbookpb.ClaimBookProgressRewardReply', { tier: 0, field_2: 1 }),
         // ---- CollectionService（文创藏品 category=1）----
         getCollections: () => call(COLLECTION_SERVICE, 'GetCollections', 'gamepb.collectionpb.GetCollectionsRequest', 'gamepb.collectionpb.GetCollectionsReply', { categories: [1] }),
         claimCollectionReward: () => call(COLLECTION_SERVICE, 'ClaimCollectionReward', 'gamepb.collectionpb.ClaimCollectionRewardRequest', 'gamepb.collectionpb.ClaimCollectionRewardReply', { category: 1 }),

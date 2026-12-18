@@ -102,8 +102,8 @@ message RejectCardRequestRequest { string message = 1; }
 message RejectCardRequestReply {}
 
 // ---- 图鉴进度奖励（CardBookService.ClaimBookProgressReward）----
-// 请求 field1=档位序号 1..5（对应门槛 5/10/20/30/40）、field2 固定 1；
-// 发门槛值会被服务端判参数错误。回包下发道具与已领取档位序号列表。
+// 官方固定请求 field1=0 不传档位、field2=1，服务端按进度逐档发下一档；
+// 回包下发道具与已领取档位序号列表，循环发到目标档、无新增即停。
 message ClaimBookProgressRewardRequest {
     int64 tier = 1;
     int32 field_2 = 2;

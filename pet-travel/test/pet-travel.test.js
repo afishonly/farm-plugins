@@ -1116,7 +1116,7 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38/1.2.39）', () => {
             getTravelInfo: async () => ({ data: {} }),
             listSentInvites: async () => ({ invites: [] }),
             listReceivedInvites: async () => ({ invites: [] }),
-            claimBookProgressReward: async (tier) => { client.claimedTier = tier; return { items: [{ id: 1002, count: 200 }], album: { book: 1, claimed: [1, tier] } }; },
+            claimBookProgressReward: async (...args) => { client.claimArgs = args; return { items: [{ id: 1002, count: 200 }], album: { book: 1, claimed: [1, 2] } }; },
             claimCollectionReward: async () => ({ total_rewards: [{ id: 1002, count: 100 }], current_score: 1200, claimed_reward_score: 1000, claimed_scores: [1000] }),
         };
         const svc = createTravelService({ client, catalog, getServerTimeSec: () => NOW, inviteQuietMs: 0 });
@@ -1129,14 +1129,47 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38/1.2.39）', () => {
         assert.equal(state.collection.items[1].activated, true);
         assert.equal(state.collection.items[1].displayed, true);
         const claimed = await svc.claimBookProgressReward(10);
-        assert.equal(client.claimedTier, 2, '领取请求发档位序号 2，不是门槛 10');
+        assert.deepEqual(client.claimArgs, [], '官方固定请求不传档位（field1=0）');
         assert.deepEqual(claimed.claimed, [1, 2]);
+        assert.deepEqual(claimed.newlyClaimed, [2]);
         const scoreCandidates = await svc.getCollectionScoreRewardCandidates();
         assert.deepEqual(scoreCandidates, [{ score: 1000 }]);
         const scoreClaimed = await svc.claimCollectionScoreReward();
         assert.equal(scoreClaimed.skipped, false);
         assert.deepEqual(scoreClaimed.claimedScores, [1000]);
         await assert.rejects(() => svc.claimBookProgressReward(7), /无效的图鉴进度档位/);
+    });
+
+    it('图鉴固定请求循环逐档领到目标档，无新增即停', async () => {
+        const catalog = {
+            cards: [], collections: [], cities: [], dogs: [], foods: [], toys: [], letters: [],
+            collection_rewards: [{ target: 5 }, { target: 10 }, { target: 20 }],
+            item_names: { 1002: '点券' },
+        };
+        let calls = 0;
+        const client = {
+            getCardBook: async () => ({ cards: [], albums: [{ book: 1, claimed: [] }] }),
+            claimBookProgressReward: async () => {
+                calls++;
+                return { items: [{ id: 1002, count: 200 }], album: { book: 1, claimed: Array.from({ length: calls }, (_, i) => i + 1) } };
+            },
+        };
+        const svc = createTravelService({ client, catalog, getServerTimeSec: () => NOW, inviteQuietMs: 0 });
+        const result = await svc.claimBookProgressReward(20);
+        assert.equal(calls, 3, '逐档发 3 次领满 1..3 档');
+        assert.deepEqual(result.newlyClaimed, [1, 2, 3]);
+        assert.equal(result.items.length, 3);
+        // 无新增：回包 claimed 不变且无道具，立即停不重复发。
+        let calls2 = 0;
+        const client2 = {
+            getCardBook: async () => ({ cards: [], albums: [{ book: 1, claimed: [1] }] }),
+            claimBookProgressReward: async () => { calls2++; return { items: [], album: { book: 1, claimed: [1] } }; },
+        };
+        const svc2 = createTravelService({ client: client2, catalog, getServerTimeSec: () => NOW, inviteQuietMs: 0 });
+        const result2 = await svc2.claimBookProgressReward(20);
+        assert.equal(calls2, 1);
+        assert.equal(result2.alreadyClaimed, true);
+        assert.deepEqual(result2.newlyClaimed, []);
     });
 
     it('trip 轻读不打背包/日记/藏品，邀请名单限流退避重试', async () => {
