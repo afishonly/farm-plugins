@@ -1,0 +1,29 @@
+{
+  "automation": [
+    {
+      "default": true,
+      "key": "qiongniang_auto_claim_seed",
+      "label": "琼酿换万金：每天自动领黑布林种子"
+    },
+    {
+      "default": true,
+      "key": "qiongniang_auto_brew_sell",
+      "label": "琼酿换万金：自动酿造并分享出售"
+    }
+  ],
+  "domain": "farm",
+  "enabled": true,
+  "frontend": {
+    "css": "frontend/plugin.css",
+    "entry": "frontend/plugin.js"
+  },
+  "groupId": 2026121700,
+  "id": "qiongniang",
+  "name": "琼酿换万金",
+  "version": "1.0.0",
+  "window": {
+    "end": 1798214399,
+    "start": 1797573600
+  },
+  "windowText": "2026-12-18 14:00 至 2026-12-25 24:00"
+}

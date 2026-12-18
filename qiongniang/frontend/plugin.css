@@ -1,0 +1,7 @@
+.qn-wrap{font-family:system-ui,sans-serif;padding:12px;color:#333}
+.qn-card{background:#fff;border:1px solid #e5e0d5;border-radius:12px;padding:14px;margin-bottom:12px}
+.qn-title{font-size:15px;font-weight:600;margin-bottom:8px}
+.qn-row{display:flex;justify-content:space-between;padding:4px 0;font-size:14px}
+.qn-btn{background:#7c4a21;color:#fff;border:0;border-radius:8px;padding:8px 16px;cursor:pointer}
+.qn-btn:disabled{opacity:.5;cursor:default}
+.qn-muted{color:#888;font-size:13px}

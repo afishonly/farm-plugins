@@ -29,6 +29,16 @@
       "size": 1150056,
       "notes": "按各节令开放时间领取",
       "publishedAt": 1797236674151
+    },
+    {
+      "id": "qiongniang",
+      "name": "琼酿换万金",
+      "version": "1.0.0",
+      "package": "packages/qiongniang-1.0.0.tar.gz",
+      "sha256": "f48f8493ffdfedbf190fdfae8de8287f0d92194b57867c9fb0b975f97bbb3058",
+      "size": 9483,
+      "notes": "2026-12-18 14:00 至 2026-12-25 24:00",
+      "publishedAt": 1797587287451
     }
   ]
 }

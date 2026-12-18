@@ -1,0 +1,417 @@
+/**
+ * 琼酿换万金活动插件 - 协议客户端 + 服务 + 自动化逻辑（worker 侧）。
+ *
+ * 活动 2026-12-18 14:00 ~ 12-25 24:00：每日领黑布林种子 20017×24，
+ * 黑布林果实 40017 投入酿造、逐轮到第 3 轮、分享后 1.5 倍出售得
+ * 金豆豆 1005。机制（用户定版）：小号种黑布林成熟等大号先偷，大号
+ * 偷果实后酿造出售得金豆——收获本身不直接给金豆。
+ *
+ * 自动化两个开关（缺键默认开，宿主 DEFAULT_AUTOMATION 注册后关得住）：
+ *   qiongniang_auto_claim_seed  每天自动领种子（已领不重复请求）
+ *   qiongniang_auto_brew_sell   背包有黑布林自动全选投入、酿到第 3 轮、
+ *                               分享出售；中断从当前轮次续完
+ * 10 分钟一轮、步间隔 800ms、失败只记日志不盲目重试同一笔。
+ */
+'use strict';
+
+const path = require('node:path');
+const fs = require('node:fs');
+
+const GROUP_ACTIVITY_ID = 2026121700;
+const DAILY_ACTIVITY_ID = 2026121701;
+const BREW_ACTIVITY_ID = 2026121702;
+const SEED_ITEM_ID = 20017;
+const FRUIT_ITEM_ID = 40017;
+const REWARD_ITEM_ID = 1005;
+const DAILY_GRANT_ID = 5;
+const DAILY_SEED_COUNT = 24;
+const OP_QUERY = 7;
+const OP_CLAIM_SEED = 4;
+const OP_START_BREW = 14;
+const OP_CONTINUE_BREW = 15;
+const OP_SELL_BREW = 16;
+const SHARE_SOURCE = 32;
+const SHARE_SCENE = 216;
+const SHARED_SETTLEMENT_MODE = 2;
+const ALREADY_CLAIMED_CODE = 1034014;
+const ACTIVITY_BEGIN = 1797573600; // 2026-12-18 14:00 CST
+const ACTIVITY_END = 1798214400;   // 2026-12-26 00:00 CST
+const STEP_SPACER_MS = 800;
+const CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const INITIAL_DELAY_MS = 190_000;
+const CHECK_PHASE_MS = 5 * 60 * 1000;
+
+function num(v) {
+    if (v == null) return 0;
+    if (typeof v === 'object' && typeof v.toNumber === 'function') {
+        try { return v.toNumber(); } catch { return Number(v.toString()) || 0; }
+    }
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+}
+
+function toPlain(value) {
+    if (value == null) return value;
+    if (Buffer.isBuffer(value)) return value;
+    if (value instanceof Uint8Array) return Buffer.from(value);
+    if (typeof value === 'object' && typeof value.toNumber === 'function') {
+        try { return value.toNumber(); } catch { return value.toString(); }
+    }
+    if (Array.isArray(value)) return value.map(toPlain);
+    if (typeof value === 'object') {
+        const out = {};
+        for (const k of Object.keys(value)) out[k] = toPlain(value[k]);
+        return out;
+    }
+    return value;
+}
+
+let cachedRoot = null;
+function loadRoot(protoDir) {
+    if (cachedRoot) return cachedRoot;
+    const protobuf = require('protobufjs');
+    const root = new protobuf.Root();
+    const files = [path.join(protoDir, 'qiongniang.proto'), path.join(protoDir, 'share.proto')];
+    for (const f of files) if (!fs.existsSync(f)) throw new Error(`琼酿协议文件缺失：${f}`);
+    root.loadSync(files, { keepCase: true });
+    root.resolveAll();
+    cachedRoot = root;
+    return root;
+}
+
+function defaultSendMsg() {
+    try {
+        const network = require('../../src/utils/network');
+        if (network && typeof network.sendMsgAsync === 'function') return network.sendMsgAsync;
+    } catch { /* 未装进宿主时走注入 */ }
+    return null;
+}
+
+function createClient(options = {}) {
+    const root = loadRoot(options.protoDir || path.join(__dirname, 'proto'));
+    const sendMsg = options.sendMsg || defaultSendMsg();
+    const lookup = (name) => root.lookupType(name);
+
+    async function operate(requestType, payload, expectedErrorCodes) {
+        if (!sendMsg) throw new Error('琼酿协议客户端未接通宿主连接');
+        const reqType = lookup(requestType);
+        const body = Buffer.from(reqType.encode(reqType.create(payload)).finish());
+        const opts = expectedErrorCodes && expectedErrorCodes.length ? { expectedErrorCodes } : undefined;
+        const { body: replyBody } = await sendMsg('gamepb.activitypb.ActivityService', 'Operate', body, opts);
+        if (!replyBody || replyBody.length === 0) return {};
+        return toPlain(lookup('gamepb.activitypb.QnOperateReply').decode(replyBody));
+    }
+
+    return {
+        query: () => operate('gamepb.activitypb.QnQueryRequest', {
+            activity_id: BREW_ACTIVITY_ID, operate_type: OP_QUERY,
+        }),
+        claimSeed: () => operate('gamepb.activitypb.QnClaimSeedRequest', {
+            activity_id: DAILY_ACTIVITY_ID, operate_type: OP_CLAIM_SEED,
+            params: { grant_id: DAILY_GRANT_ID },
+        }, [ALREADY_CLAIMED_CODE]),
+        startBrew: (ingredients) => operate('gamepb.activitypb.QnStartBrewRequest', {
+            activity_id: BREW_ACTIVITY_ID, operate_type: OP_START_BREW,
+            params: { ingredients },
+        }),
+        continueBrew: () => operate('gamepb.activitypb.QnContinueBrewRequest', {
+            activity_id: BREW_ACTIVITY_ID, operate_type: OP_CONTINUE_BREW, params: {},
+        }),
+        settleBrew: () => operate('gamepb.activitypb.QnSettleBrewRequest', {
+            activity_id: BREW_ACTIVITY_ID, operate_type: OP_SELL_BREW,
+            params: { settlement_mode: SHARED_SETTLEMENT_MODE },
+        }),
+        async reportShare() {
+            if (!sendMsg) throw new Error('琼酿协议客户端未接通宿主连接');
+            const reqType = lookup('gamepb.sharepb.QnReportShareRequest');
+            const body = Buffer.from(reqType.encode(reqType.create({
+                field_1: SHARE_SOURCE, field_4: SHARE_SCENE,
+            })).finish());
+            await sendMsg('gamepb.sharepb.ShareService', 'ReportShare', body);
+        },
+    };
+}
+
+/** 背包条目归一化：只认 id/count/uid。 */
+function bagEntries(items) {
+    return (Array.isArray(items) ? items : []).map(it => ({
+        id: num(it && (it.id ?? it.item_id ?? it.itemId)),
+        count: num(it && it.count),
+        uid: num(it && it.uid),
+    })).filter(it => it.id > 0 && it.count > 0);
+}
+
+function balanceOf(items, itemId) {
+    return bagEntries(items).filter(it => it.id === itemId)
+        .reduce((sum, it) => sum + it.count, 0);
+}
+
+/** 黑布林投入清单：按 uid 分组全选（uid 为 0 的条目无法投入，跳过）。 */
+function fruitIngredients(items) {
+    const byUid = new Map();
+    for (const it of bagEntries(items)) {
+        if (it.id !== FRUIT_ITEM_ID || it.uid <= 0) continue;
+        byUid.set(it.uid, (byUid.get(it.uid) || 0) + it.count);
+    }
+    return [...byUid.entries()].map(([uid, count]) => ({ uid, count }));
+}
+
+/** 查询回包 → 状态 DTO（纯函数）。 */
+function projectState(reply, bagItems, nowSec) {
+    const data = (reply && reply.data) || {};
+    const activity = data.activity || {};
+    const brew = data.qingmei_brew || {};
+    const dailySeed = data.qingmei_daily_seed || null;
+    const claimed = !!(dailySeed && dailySeed.claimed) || num(activity.field_22) === 1;
+    const currentRound = num(brew.current_round);
+    const maxRounds = Math.max(1, num(brew.max_rounds) || 3);
+    const started = num(brew.base_gold) > 0;
+    const finished = !!brew.finished;
+    const ingredients = fruitIngredients(bagItems);
+    return {
+        active: nowSec >= ACTIVITY_BEGIN && nowSec < ACTIVITY_END,
+        beginTime: num(activity.begin_time) || ACTIVITY_BEGIN,
+        endTime: num(activity.end_time) || ACTIVITY_END,
+        // 今日种子
+        seedClaimed: claimed,
+        seedCount: num(activity.field_21) || DAILY_SEED_COUNT,
+        seedItemId: SEED_ITEM_ID,
+        // 我的材料
+        fruitItemId: FRUIT_ITEM_ID,
+        fruitBalance: balanceOf(bagItems, FRUIT_ITEM_ID),
+        fruitIngredients: ingredients,
+        rewardItemId: num(brew.reward_item_id) || REWARD_ITEM_ID,
+        rewardBalance: balanceOf(bagItems, REWARD_ITEM_ID),
+        // 酿造进度（不展示保底单价）
+        started,
+        finished,
+        currentRound,
+        maxRounds,
+        baseGold: num(brew.base_gold),
+        quoteTotals: (Array.isArray(brew.quote_totals) ? brew.quote_totals : []).map(num),
+    };
+}
+
+function createService(deps = {}) {
+    const client = deps.client || createClient(deps);
+    const getBagItems = typeof deps.getBagItems === 'function' ? deps.getBagItems : async () => [];
+    const nowSec = typeof deps.nowSec === 'function'
+        ? deps.nowSec : () => Math.floor(Date.now() / 1000);
+    const log = typeof deps.log === 'function' ? deps.log : () => {};
+    // 本地日键：服务端 field_22/claimed 为准，本地只防同日重复请求刷日志。
+    let claimedDateKey = '';
+
+    function dateKey() {
+        const d = new Date(nowSec() * 1000 + 8 * 3600 * 1000);
+        return d.toISOString().slice(0, 10);
+    }
+
+    async function getState() {
+        const reply = await client.query();
+        let bag = [];
+        try { bag = await getBagItems(); } catch { bag = []; }
+        return projectState(reply, bag, nowSec());
+    }
+
+    async function claimSeed() {
+        try {
+            const reply = await client.claimSeed();
+            claimedDateKey = dateKey();
+            const rewards = (Array.isArray(reply.rewards) ? reply.rewards : [])
+                .map(r => ({ itemId: num(r.id), count: num(r.count) }));
+            return { claimed: true, alreadyClaimed: false, rewards };
+        } catch (error) {
+            const code = num(error && error.code);
+            if (code === ALREADY_CLAIMED_CODE || String(error && error.message || '').includes(String(ALREADY_CLAIMED_CODE))) {
+                claimedDateKey = dateKey();
+                return { claimed: true, alreadyClaimed: true, rewards: [] };
+            }
+            throw error;
+        }
+    }
+
+    /**
+     * 酿造出售全流程（可中断续完）：未开始且背包有果实→全选投入；
+     * 已开始未满轮→逐轮继续到 maxRounds；满轮/已完成→分享上报后出售。
+     * 每步后重查状态，不用旧快照推进；步间隔 800ms。
+     */
+    async function brewAndSell(pause) {
+        const wait = typeof pause === 'function' ? pause : (ms) => new Promise(r => setTimeout(r, ms));
+        let state = await getState();
+        const actions = [];
+        if (!state.started && !state.finished) {
+            if (!state.fruitIngredients.length) return { actions, state, skipped: 'no-fruit' };
+            const total = state.fruitIngredients.reduce((s, i) => s + i.count, 0);
+            await client.startBrew(state.fruitIngredients);
+            actions.push(`投入黑布林×${total}开始酿造`);
+            await wait(STEP_SPACER_MS);
+            state = await getState();
+        }
+        let guard = 0;
+        while (state.started && !state.finished && state.currentRound < state.maxRounds && guard < 6) {
+            guard++;
+            await client.continueBrew();
+            actions.push(`继续酿造到第${state.currentRound + 1}轮`);
+            await wait(STEP_SPACER_MS);
+            state = await getState();
+        }
+        if (state.started || state.finished) {
+            await client.reportShare();
+            await wait(STEP_SPACER_MS);
+            const reply = await client.settleBrew();
+            const settlement = reply.qingmei_settlement || {};
+            const rewards = (Array.isArray(reply.rewards) ? reply.rewards : [])
+                .map(r => ({ itemId: num(r.id), count: num(r.count) }));
+            actions.push(`分享出售得金豆豆×${num(settlement.total_gold) || (rewards[0] && rewards[0].count) || 0}`);
+            state = await getState();
+            return { actions, state, settlement: { totalGold: num(settlement.total_gold), rewards } };
+        }
+        return { actions, state };
+    }
+
+    /** 一轮自动化：开关缺键默认开。 */
+    async function runTick(automation, pause) {
+        const cfg = automation || {};
+        const claimOn = cfg.qiongniang_auto_claim_seed !== false;
+        const brewOn = cfg.qiongniang_auto_brew_sell !== false;
+        if (!claimOn && !brewOn) return { skipped: 'disabled' };
+        const now = nowSec();
+        if (now < ACTIVITY_BEGIN || now >= ACTIVITY_END) return { skipped: 'inactive' };
+        const result = { actions: [] };
+        let state = await getState();
+        if (claimOn && !state.seedClaimed && claimedDateKey !== dateKey()) {
+            const r = await claimSeed();
+            result.actions.push(r.alreadyClaimed ? '今日种子已领' : '领取黑布林种子');
+            log('活动', `琼酿换万金：${result.actions[result.actions.length - 1]}`, { module: 'activity' });
+            state = await getState();
+        }
+        if (brewOn && (state.started || state.finished || state.fruitIngredients.length)) {
+            const r = await brewAndSell(pause);
+            for (const a of r.actions) {
+                result.actions.push(a);
+                log('活动', `琼酿换万金：${a}`, { module: 'activity' });
+            }
+            result.state = r.state;
+        } else {
+            result.state = state;
+        }
+        return result;
+    }
+
+    return { getState, claimSeed, brewAndSell, runTick, client };
+}
+
+function safeRequire(p) {
+    try { return require(p); } catch { return null; }
+}
+
+function createAutomation(ctx) {
+    let service = null;
+    const getAutomation = typeof ctx.getAutomation === 'function' ? ctx.getAutomation : () => ({});
+    const log = (tag, msg, meta) => {
+        if (ctx && typeof ctx.log === 'function') ctx.log(tag, msg, meta);
+    };
+
+    function getService() {
+        if (service) return service;
+        const warehouse = safeRequire('../../src/services/warehouse');
+        const getBagItems = async () => {
+            if (ctx && ctx.game && typeof ctx.game.getBagItems === 'function') return ctx.game.getBagItems();
+            if (warehouse && typeof warehouse.getBag === 'function') {
+                const bag = await warehouse.getBag();
+                return warehouse.getBagItems ? warehouse.getBagItems(bag) : ((bag && bag.items) || []);
+            }
+            return [];
+        };
+        service = createService({ getBagItems, log });
+        return service;
+    }
+
+    function isEnabled() {
+        const cfg = getAutomation() || {};
+        return cfg.qiongniang_auto_claim_seed !== false || cfg.qiongniang_auto_brew_sell !== false;
+    }
+
+    async function runTick() {
+        if (!ctx || typeof ctx.isReady !== 'function' || !ctx.isReady()) return;
+        if (!isEnabled()) { stopTimer(); return; }
+        const runOnce = async () => {
+            try {
+                await getService().runTick(getAutomation() || {});
+            } catch (error) {
+                log('活动', `琼酿换万金自动化本轮异常: ${(error && error.message) || error}`, {
+                    module: 'activity', event: '琼酿自动', result: 'error',
+                });
+            }
+        };
+        const lock = ctx.lock;
+        if (lock && typeof lock === 'function') await lock('qiongniang', runOnce);
+        else if (lock && typeof lock.runExclusive === 'function') await lock.runExclusive('qiongniang', runOnce);
+        else await runOnce();
+    }
+
+    function startTimer() {
+        if (!ctx || typeof ctx.isReady !== 'function' || !ctx.isReady()) return;
+        if (!isEnabled()) { stopTimer(); return; }
+        if (!ctx.scheduler) return;
+        if (typeof ctx.scheduler.has === 'function' && ctx.scheduler.has('qiongniang_interval')) return;
+        ctx.scheduler.clear('qiongniang_initial');
+        ctx.scheduler.clear('qiongniang_interval');
+        ctx.scheduler.setTimeoutTask('qiongniang_initial', INITIAL_DELAY_MS, () => {
+            runTick().catch(() => null);
+        });
+        ctx.scheduler.setIntervalTask('qiongniang_interval', CHECK_INTERVAL_MS, () => {
+            runTick().catch(() => null);
+        }, { phaseMs: CHECK_PHASE_MS });
+    }
+
+    function stopTimer() {
+        if (ctx && ctx.scheduler) {
+            ctx.scheduler.clear('qiongniang_initial');
+            ctx.scheduler.clear('qiongniang_interval');
+        }
+    }
+
+    const api = {
+        qiongniangGetState: () => getService().getState(),
+        qiongniangClaimSeed: () => getService().claimSeed(),
+        qiongniangBrewSell: () => getService().brewAndSell(),
+        qiongniangRunTick: () => runTick().then(() => ({ ok: true })),
+    };
+
+    return {
+        automation: {
+            startSweepTimer: startTimer,
+            stopSweepTimer: stopTimer,
+            dispose: stopTimer,
+            getAutomation,
+            api,
+            runTick,
+            isEnabled,
+        },
+        api,
+        runTick,
+        startTimer,
+        stopTimer,
+        dispose: stopTimer,
+        getService,
+    };
+}
+
+module.exports = {
+    createClient,
+    createService,
+    createAutomation,
+    projectState,
+    fruitIngredients,
+    balanceOf,
+    GROUP_ACTIVITY_ID,
+    DAILY_ACTIVITY_ID,
+    BREW_ACTIVITY_ID,
+    SEED_ITEM_ID,
+    FRUIT_ITEM_ID,
+    REWARD_ITEM_ID,
+    ACTIVITY_BEGIN,
+    ACTIVITY_END,
+    CHECK_INTERVAL_MS,
+};

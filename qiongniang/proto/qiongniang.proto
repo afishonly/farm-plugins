@@ -1,0 +1,127 @@
+syntax = "proto3";
+package gamepb.activitypb;
+
+// 琼酿换万金（2026-12-18 14:00 ~ 12-25 24:00）协议子集。
+// 活动组 2026121700 / 日种子 2026121701 / 主活动 2026121702。
+// Operate: 查询 7 / 领种子 4 (槽103 grant_id=5) / 开始酿造 14 (槽112) /
+// 继续酿造 15 (槽113) / 出售 16 (槽114 settlement_mode=2 分享1.5倍)。
+
+message QnItem {
+    int64 item_id = 1;
+    int64 count = 2;
+}
+
+message QnRewardItem {
+    int64 id = 1;
+    int64 count = 2;
+    int64 expire_time = 3;
+    int64 uid = 6;
+}
+
+message QnActivityContent {
+    int64 activity_id = 1;
+    int64 group_id = 2;
+    int64 type = 3;
+    string name = 4;
+    bytes extra = 5;
+    int64 begin_time = 6;
+    int64 end_time = 7;
+    int64 sort_order = 8;
+    int64 field_21 = 21;
+    int64 field_22 = 22;
+}
+
+message QnDailySeedGrant {
+    int64 grant_id = 1;
+    QnItem item = 3;
+}
+
+message QnDailySeedData {
+    bool claimed = 1;
+    QnDailySeedGrant grant = 2;
+}
+
+message QnBrewData {
+    int64 base_gold = 1;
+    int64 current_round = 2;
+    int64 max_rounds = 3;
+    repeated int64 quote_prices = 4 [packed = true];
+    repeated int64 quote_totals = 5 [packed = true];
+    bool finished = 6;
+    int64 base_price = 7;
+    repeated int64 ingredient_item_ids = 8 [packed = true];
+    int64 guaranteed_price = 9;
+    int64 reward_item_id = 10;
+}
+
+message QnQuote {
+    int64 round = 1;
+    int64 unit_price = 2;
+    int64 total_gold = 3;
+    bool doubled = 4;
+}
+
+message QnActivityData {
+    QnActivityContent activity = 1;
+    repeated QnActivityData children = 2;
+    QnDailySeedData qingmei_daily_seed = 103;
+    QnBrewData qingmei_brew = 108;
+    QnQuote qingmei_quote = 114;
+}
+
+message QnQueryRequest {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+}
+
+message QnClaimSeedRequest {
+    message Params { int64 grant_id = 1; }
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    Params params = 103;
+}
+
+message QnStartBrewRequest {
+    message Ingredient {
+        int64 uid = 1;
+        int64 count = 2;
+    }
+    message Params { repeated Ingredient ingredients = 1; }
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    Params params = 112;
+}
+
+message QnContinueBrewRequest {
+    message Empty {}
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    Empty params = 113;
+}
+
+message QnSettleBrewRequest {
+    message Params { int64 settlement_mode = 1; }
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    Params params = 114;
+}
+
+message QnBrewStarted {
+    int64 base_gold = 1;
+}
+
+message QnSettlement {
+    int64 settlement_mode = 1;
+    int64 total_gold = 2;
+    QnRewardItem reward = 3;
+}
+
+message QnOperateReply {
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    QnActivityData data = 3;
+    repeated QnRewardItem rewards = 104;
+    QnBrewStarted qingmei_brew_started = 113;
+    QnQuote qingmei_quote = 114;
+    QnSettlement qingmei_settlement = 115;
+}
