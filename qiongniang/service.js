@@ -107,11 +107,11 @@ function createClient(options = {}) {
         query: () => operate('gamepb.activitypb.QnQueryRequest', {
             activity_id: BREW_ACTIVITY_ID, operate_type: OP_QUERY,
         }),
-        // 日种子领取状态只认日种子活动自己的回包：主活动回包里的
-        // field_22 不是领取标记，拿它判已领会误判漏领。
-        queryDailySeed: () => operate('gamepb.activitypb.QnDailyQueryRequest', {
-            activity_id: DAILY_ACTIVITY_ID, operate_type: OP_QUERY,
-            params: { grant_id: DAILY_GRANT_ID },
+        // 日种子领取状态单独查活动组回包里的日种子子活动：主活动
+        // 回包 field_22 不是领取标记；直查日种子子活动 cmd7 服务端
+        // 回活动参数错误（2026-12-18 实测），故查组读 children。
+        queryDailySeed: () => operate('gamepb.activitypb.QnQueryRequest', {
+            activity_id: GROUP_ACTIVITY_ID, operate_type: OP_QUERY,
         }),
         claimSeed: () => operate('gamepb.activitypb.QnClaimSeedRequest', {
             activity_id: DAILY_ACTIVITY_ID, operate_type: OP_CLAIM_SEED,
@@ -163,6 +163,17 @@ function fruitIngredients(items) {
     return [...byUid.entries()].map(([uid, count]) => ({ uid, count }));
 }
 
+/** 在活动组回包（含 children）里找带 qingmei_daily_seed 的节点。 */
+function findDailySeedData(node) {
+    if (!node || typeof node !== 'object') return {};
+    if (node.qingmei_daily_seed) return node;
+    for (const child of (Array.isArray(node.children) ? node.children : [])) {
+        const found = findDailySeedData(child);
+        if (found.qingmei_daily_seed) return found;
+    }
+    return {};
+}
+
 /** 查询回包 → 状态 DTO（纯函数）。 */
 function projectState(reply, bagItems, nowSec, dailyReply) {
     const data = (reply && reply.data) || {};
@@ -170,7 +181,7 @@ function projectState(reply, bagItems, nowSec, dailyReply) {
     const brew = data.qingmei_brew || {};
     // 领取状态只读日种子活动（2026121701）回包的
     // qingmei_daily_seed.claimed；主活动 field_22 不是领取标记。
-    const dailyData = (dailyReply && dailyReply.data) || {};
+    const dailyData = findDailySeedData((dailyReply && dailyReply.data) || {});
     const dailySeed = dailyData.qingmei_daily_seed || null;
     const claimed = !!(dailySeed && dailySeed.claimed);
     const currentRound = num(brew.current_round);
