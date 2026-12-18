@@ -231,6 +231,9 @@ function projectState(reply, bagItems, nowSec, dailyReply) {
         currentRound,
         maxRounds,
         baseGold: num(brew.base_gold),
+        basePrice: num(brew.base_price),
+        guaranteedPrice: num(brew.guaranteed_price),
+        quotePrices: (Array.isArray(brew.quote_prices) ? brew.quote_prices : []).map(num),
         quoteTotals: (Array.isArray(brew.quote_totals) ? brew.quote_totals : []).map(num),
     };
 }
@@ -305,17 +308,17 @@ function createService(deps = {}) {
             if (!state.fruitIngredients.length) return { actions, state, skipped: 'no-fruit' };
             const total = state.fruitIngredients.reduce((s, i) => s + i.count, 0);
             await client.startBrew(state.fruitIngredients);
-            actions.push(`投入黑布林×${total}开始酿造`);
             await wait(STEP_SPACER_MS);
             state = await getState();
+            actions.push(`投入黑布林×${total}开始酿造（baseGold=${state.baseGold} basePrice=${state.basePrice} 保底=${state.guaranteedPrice} quoteTotals=${state.quoteTotals.join('/') || '-'}）`);
         }
         let guard = 0;
         while (state.started && !state.finished && state.currentRound < state.maxRounds && guard < 6) {
             guard++;
             await client.continueBrew();
-            actions.push(`继续酿造到第${state.currentRound + 1}轮`);
             await wait(STEP_SPACER_MS);
             state = await getState();
+            actions.push(`继续酿造到第${state.currentRound}轮（quotePrices=${state.quotePrices.join('/') || '-'} quoteTotals=${state.quoteTotals.join('/') || '-'}）`);
         }
         if (state.started || state.finished) {
             await client.reportShare();
@@ -324,7 +327,7 @@ function createService(deps = {}) {
             const settlement = reply.qingmei_settlement || {};
             const rewards = (Array.isArray(reply.rewards) ? reply.rewards : [])
                 .map(r => ({ itemId: num(r.id), count: num(r.count) }));
-            actions.push(`分享出售得金豆豆×${num(settlement.total_gold) || (rewards[0] && rewards[0].count) || 0}`);
+            actions.push(`分享出售（mode=${num(settlement.settlement_mode)} 分享前quoteTotals=${state.quoteTotals.join('/') || '-'}）得金豆豆×${num(settlement.total_gold) || (rewards[0] && rewards[0].count) || 0}`);
             state = await getState();
             return { actions, state, settlement: { totalGold: num(settlement.total_gold), rewards } };
         }
