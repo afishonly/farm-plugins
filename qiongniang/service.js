@@ -240,6 +240,7 @@ function createService(deps = {}) {
     // 本地日键按账号隔离：服务端 claimed 为准，本地只防同日重复请求
     // 刷日志；拿不到账号键时不用本地缓存，宁可多查服务端也不串号。
     const claimedDateKeyByAccount = new Map();
+    const boughtDateKeyByAccount = new Map();
     const getAccountKey = typeof deps.getAccountKey === 'function'
         ? deps.getAccountKey : () => '';
     function claimedDateKey() {
@@ -372,16 +373,28 @@ function createService(deps = {}) {
     // 买前核对列表价格/货币/限购已购数，任一不符不买。
     async function buySeedPack() {
         if (typeof client.listSeedGoods !== 'function') return { skipped: 'no-mall' };
+        const key = String(getAccountKey() || '');
+        if (key && boughtDateKeyByAccount.get(key) === dateKey()) return { skipped: 'bought-today' };
         const goods = (await client.listSeedGoods()).find(g => num(g.goods_id) === 10007);
-        if (!goods) return { skipped: 'not-found' };
-        const price = goods.price || {};
-        const limit = goods.limit || {};
-        if (num(price.id) !== 1002 || num(price.count) > 60) return { skipped: 'price-changed' };
-        if (num(limit.limit_count) > 0 && num(limit.bought_num) >= num(limit.limit_count)) {
-            return { skipped: 'limit-reached' };
+        if (goods) {
+            const price = goods.price || {};
+            const limit = goods.limit || {};
+            if (num(price.id) !== 1002 || num(price.count) > 60) return { skipped: 'price-changed' };
+            if (num(limit.limit_count) > 0 && num(limit.bought_num) >= num(limit.limit_count)) {
+                return { skipped: 'limit-reached' };
+            }
         }
-        await client.purchaseGoods(10007, 1);
-        return { bought: true, goodsId: 10007, cost: num(price.count), currencyId: 1002, seeds: 12 };
+        // farm1 slot5 列表实测缺 10007/10008（抓包列表有、type=5），
+        // 疑活动礼包被客户端版本/平台过滤。列表缺失时按抓包价直购
+        // 兜底：服务端每日限1兜底防重复扣费，本地日键防同日重试。
+        try {
+            await client.purchaseGoods(10007, 1);
+        } catch (error) {
+            if (key) boughtDateKeyByAccount.set(key, dateKey());
+            throw error;
+        }
+        if (key) boughtDateKeyByAccount.set(key, dateKey());
+        return { bought: true, goodsId: 10007, cost: 60, currencyId: 1002, seeds: 12, direct: !goods };
     }
 
     return { getState, claimSeed, brewAndSell, buySeedPack, runTick, client };

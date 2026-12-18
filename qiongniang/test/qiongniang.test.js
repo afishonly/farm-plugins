@@ -177,4 +177,16 @@ describe('buySeedPack', () => {
         assert.equal((await svc.buySeedPack()).skipped, 'limit-reached');
         assert.equal(bought, 1);
     });
+    it('列表缺礼包时直购兜底，同日只试一次', async () => {
+        const client = fakeClient([reply({ claimed: true })]);
+        let bought = 0;
+        client.listSeedGoods = async () => [{ goods_id: 1047 }];
+        client.purchaseGoods = async (id) => { assert.equal(id, 10007); bought++; return {}; };
+        const svc = createService({ client, getBagItems: async () => [], nowSec: () => NOW, getAccountKey: () => 'a' });
+        const r = await svc.buySeedPack();
+        assert.equal(r.bought, true);
+        assert.equal(r.direct, true);
+        assert.equal((await svc.buySeedPack()).skipped, 'bought-today');
+        assert.equal(bought, 1);
+    });
 });
