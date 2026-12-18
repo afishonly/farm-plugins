@@ -1139,6 +1139,7 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38/1.2.39）', () => {
         assert.deepEqual(candidates.map((c) => c.id), ['730011']);
         const state = await svc.getTravelActivity();
         assert.deepEqual(state.collection.rewards.map((r) => r.state), ['claimed', 'claimable', 'locked']);
+        assert.equal(state.collection.items[1].owned, true, '已激活藏品本体消耗完（ownCount=0）仍算拥有');
         assert.equal(state.collection.items[1].activated, true);
         assert.equal(state.collection.items[1].displayed, true);
         const claimed = await svc.claimBookProgressReward(10);

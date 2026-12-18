@@ -242,7 +242,9 @@ function createTravelService(deps = {}) {
                     rarity: num(c.rarity),
                     series: c.series || '',
                     city: c.city || '',
-                    owned: ownedCardIds.has(str(c.id)) || !!(real && real.ownCount > 0),
+                    // 已激活升星的藏品本体会从背包消耗掉（ownCount 可为 0），
+                    // 拥有判定必须认实时状态 starLevel>0，不能只看背包/本体份数。
+                    owned: ownedCardIds.has(str(c.id)) || !!(real && (real.ownCount > 0 || real.starLevel > 0)),
                     count: cardCounts.get(str(c.id)) || 0,
                     // 文创藏品真实状态（GetCollections）：星级/本体份数/是否激活/是否展示。
                     starLevel: real ? real.starLevel : 0,
