@@ -1042,7 +1042,7 @@ describe('同游联动', () => {
     });
 });
 
-describe('图鉴进度 / 文创藏品 / 防限流（1.2.38）', () => {
+describe('图鉴进度 / 文创藏品 / 防限流（1.2.38/1.2.39）', () => {
     const NOW = Date.UTC(2026, 11, 15, 8, 0, 0) / 1000;
     function collectDeps() {
         const calls = [];
@@ -1061,6 +1061,8 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38）', () => {
             claimBookProgressReward: async (target) => { calls.push(['book-claim', target]); return { ok: true, target, items: [{ id: '1002', name: '点券', count: 200 }] }; },
             getCollectionActivationCandidates: async () => { calls.push('coll-read'); return [{ id: '730011', name: '麻到成功' }]; },
             activateCollection: async (id) => { calls.push(['activate', id]); return { ok: true, id, starLevel: 1 }; },
+            getCollectionScoreRewardCandidates: async () => { calls.push('score-read'); return [{ score: 400 }]; },
+            claimCollectionScoreReward: async () => { calls.push('score-claim'); return { ok: true, rewards: [{ id: '1002', name: '点券', count: 100 }] }; },
             collectCheckState: { lastAt: 0 },
             getServerTimeSec: () => NOW,
             log: () => {},
@@ -1075,6 +1077,8 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38）', () => {
         const first = await runTravelAutomation(auto, deps);
         assert.equal(first.bookProgress, 1);
         assert.equal(first.collections, 1);
+        assert.equal(first.collectionScore, 1);
+        assert.ok(calls.includes('score-claim'));
         assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'book-claim' && c[1] === 10));
         assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'activate'));
         const second = await runTravelAutomation(auto, deps);
@@ -1084,8 +1088,8 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38）', () => {
 
     it('显式关掉两个开关则不读不领；初始道具已领取只发一次', async () => {
         const { deps, calls } = collectDeps();
-        await runTravelAutomation({ ...auto, travel_auto_claim_book_progress: false, travel_auto_activate_collection: false }, deps);
-        assert.ok(!calls.includes('book-read') && !calls.includes('coll-read'));
+        await runTravelAutomation({ ...auto, travel_auto_claim_book_progress: false, travel_auto_activate_collection: false, travel_auto_claim_collection_score: false }, deps);
+        assert.ok(!calls.includes('book-read') && !calls.includes('coll-read') && !calls.includes('score-read'));
         await runTravelAutomation(auto, deps);
         assert.equal(calls.filter((c) => c === 'initial').length, 1);
     });
@@ -1100,10 +1104,10 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38）', () => {
         const client = {
             getCardBook: async () => ({
                 cards: catalog.cards.map((c) => ({ card_id: c.id, count: 1 })),
-                albums: [{ book: 1, claimed: [5] }],
+                albums: [{ book: 1, claimed: [1] }],
             }),
             getCollections: async () => ({
-                details: [{ category: 1, collections: [
+                details: [{ category: 1, current_score: 1200, claimed_reward_score: 400, collections: [
                     { collection_id: 730011, star_level: 0, own_count: 2 },
                     { collection_id: 730012, star_level: 1, own_count: 0 },
                 ] }],
@@ -1112,11 +1116,12 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38）', () => {
             getTravelInfo: async () => ({ data: {} }),
             listSentInvites: async () => ({ invites: [] }),
             listReceivedInvites: async () => ({ invites: [] }),
-            claimBookProgressReward: async (target) => ({ items: [{ id: 1002, count: 200 }], album: { book: 1, claimed: [5, target] } }),
+            claimBookProgressReward: async (tier) => { client.claimedTier = tier; return { items: [{ id: 1002, count: 200 }], album: { book: 1, claimed: [1, tier] } }; },
+            claimCollectionReward: async () => ({ total_rewards: [{ id: 1002, count: 100 }], current_score: 1200, claimed_reward_score: 1000, claimed_scores: [1000] }),
         };
         const svc = createTravelService({ client, catalog, getServerTimeSec: () => NOW, inviteQuietMs: 0 });
         const progress = await svc.getBookProgress();
-        assert.deepEqual(progress, { owned: 12, claimed: [5], claimable: [10] });
+        assert.deepEqual(progress, { owned: 12, claimed: [1], claimable: [10] });
         const candidates = await svc.getCollectionActivationCandidates();
         assert.deepEqual(candidates.map((c) => c.id), ['730011']);
         const state = await svc.getTravelActivity();
@@ -1124,7 +1129,13 @@ describe('图鉴进度 / 文创藏品 / 防限流（1.2.38）', () => {
         assert.equal(state.collection.items[1].activated, true);
         assert.equal(state.collection.items[1].displayed, true);
         const claimed = await svc.claimBookProgressReward(10);
-        assert.deepEqual(claimed.claimed, [5, 10]);
+        assert.equal(client.claimedTier, 2, '领取请求发档位序号 2，不是门槛 10');
+        assert.deepEqual(claimed.claimed, [1, 2]);
+        const scoreCandidates = await svc.getCollectionScoreRewardCandidates();
+        assert.deepEqual(scoreCandidates, [{ score: 1000 }]);
+        const scoreClaimed = await svc.claimCollectionScoreReward();
+        assert.equal(scoreClaimed.skipped, false);
+        assert.deepEqual(scoreClaimed.claimedScores, [1000]);
         await assert.rejects(() => svc.claimBookProgressReward(7), /无效的图鉴进度档位/);
     });
 

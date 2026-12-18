@@ -139,9 +139,9 @@ describe('插件宿主加载（真实 plugin-host.js）', { skip: !hostAvailable
             assert.equal(item.window.start, 1796954400);
             assert.equal(item.window.end, 1799510399);
             assert.ok(Array.isArray(item.automation));
-            assert.equal(item.automation.length, 12);
+            assert.equal(item.automation.length, 13);
             for (const sw of item.automation) {
-                const expectDefault = ['travel_auto_claim_book_progress', 'travel_auto_activate_collection'].includes(sw.key);
+                const expectDefault = ['travel_auto_claim_book_progress', 'travel_auto_activate_collection', 'travel_auto_claim_collection_score'].includes(sw.key);
                 assert.equal(sw.default, expectDefault, `开关 ${sw.key} 默认应为 ${expectDefault}`);
             }
         } finally {

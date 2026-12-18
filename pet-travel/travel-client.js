@@ -198,9 +198,11 @@ function createTravelClient(options = {}) {
         claimCardGift: (message) => call(CARDBOOK_SERVICE, 'ClaimCardGift', 'gamepb.cardbookpb.ClaimCardGiftRequest', 'gamepb.cardbookpb.ClaimCardGiftReply', { message: String(message) }),
         agreeCardRequest: (message) => call(CARDBOOK_SERVICE, 'AgreeCardRequest', 'gamepb.cardbookpb.AgreeCardRequestRequest', 'gamepb.cardbookpb.AgreeCardRequestReply', { message: String(message) }),
         rejectCardRequest: (message) => call(CARDBOOK_SERVICE, 'RejectCardRequest', 'gamepb.cardbookpb.RejectCardRequestRequest', 'gamepb.cardbookpb.RejectCardRequestReply', { message: String(message) }),
-        claimBookProgressReward: (target) => call(CARDBOOK_SERVICE, 'ClaimBookProgressReward', 'gamepb.cardbookpb.ClaimBookProgressRewardRequest', 'gamepb.cardbookpb.ClaimBookProgressRewardReply', { reward: Number(target), book: 1 }),
+        // field1=档位序号 1..5、field2 固定 1（发门槛 5/10/20/30/40 会被判参数错误）。
+        claimBookProgressReward: (tier) => call(CARDBOOK_SERVICE, 'ClaimBookProgressReward', 'gamepb.cardbookpb.ClaimBookProgressRewardRequest', 'gamepb.cardbookpb.ClaimBookProgressRewardReply', { tier: Number(tier), field_2: 1 }),
         // ---- CollectionService（文创藏品 category=1）----
         getCollections: () => call(COLLECTION_SERVICE, 'GetCollections', 'gamepb.collectionpb.GetCollectionsRequest', 'gamepb.collectionpb.GetCollectionsReply', { categories: [1] }),
+        claimCollectionReward: () => call(COLLECTION_SERVICE, 'ClaimCollectionReward', 'gamepb.collectionpb.ClaimCollectionRewardRequest', 'gamepb.collectionpb.ClaimCollectionRewardReply', { category: 1 }),
         upgradeCollection: (collectionId) => call(COLLECTION_SERVICE, 'UpgradeCollection', 'gamepb.collectionpb.UpgradeCollectionRequest', 'gamepb.collectionpb.UpgradeCollectionReply', { category: 1, collection_id: Number(collectionId) }),
         switchCollectionDisplay: (itemId, pedestalId = 0) => call(COLLECTION_SERVICE, 'SwitchSceneDisplay', 'gamepb.collectionpb.SwitchSceneDisplayRequest', 'gamepb.collectionpb.SwitchSceneDisplayReply', { display_slot: { slot_type: 1, display: { category: 1, item_id: Number(itemId), pedestal_id: Number(pedestalId) } } }),
         // ---- 工具 ----

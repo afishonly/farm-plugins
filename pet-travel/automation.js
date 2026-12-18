@@ -45,6 +45,7 @@ const TRAVEL_AUTOMATION_KEYS = [
     'travel_auto_start_trip',
     'travel_auto_claim_book_progress',
     'travel_auto_activate_collection',
+    'travel_auto_claim_collection_score',
 ];
 // 图鉴进度/藏品激活是低频动作，读快照本身要打 GetCardBook/GetCollections，
 // 30 分钟节流一次，避免每 10 分钟一轮都读。
@@ -442,7 +443,7 @@ async function runTravelAutomation(automation, deps) {
         skipLogged.set(key, day);
         tlog(message, 'skip', { action: key, ...meta });
     };
-    const summary = { letters: 0, settle: 0, pass: 0, bought: 0, trip: 0, guard: 0, invited: 0, companion: 0, cards: 0, bookProgress: 0, collections: 0, errors: 0 };
+    const summary = { letters: 0, settle: 0, pass: 0, bought: 0, trip: 0, guard: 0, invited: 0, companion: 0, cards: 0, bookProgress: 0, collections: 0, collectionScore: 0, errors: 0 };
     const run = async (title, action, fn) => {
         try {
             return await fn();
@@ -657,11 +658,13 @@ async function runTravelAutomation(automation, deps) {
         && typeof deps.getBookProgress === 'function' && typeof deps.claimBookProgressReward === 'function';
     const wantCollectionActivate = automation.travel_auto_activate_collection !== false
         && typeof deps.getCollectionActivationCandidates === 'function' && typeof deps.activateCollection === 'function';
-    if (wantBookClaim || wantCollectionActivate) {
+    const wantScoreReward = automation.travel_auto_claim_collection_score !== false
+        && typeof deps.getCollectionScoreRewardCandidates === 'function' && typeof deps.claimCollectionScoreReward === 'function';
+    if (wantBookClaim || wantCollectionActivate || wantScoreReward) {
         const collectState = deps.collectCheckState || (deps.collectCheckState = { lastAt: 0 });
         const nowMs = Date.now();
         if (nowMs - number(collectState.lastAt) < COLLECT_CHECK_INTERVAL_MS) {
-            skip('collect-throttled', '图鉴进度/藏品激活距上次检查不足 30 分钟，跳过本轮');
+            skip('collect-throttled', '图鉴进度/藏品激活/评分奖励距上次检查不足 30 分钟，跳过本轮');
         } else {
             collectState.lastAt = nowMs;
             if (wantBookClaim) {
@@ -691,6 +694,26 @@ async function runTravelAutomation(automation, deps) {
                         tlog(`已激活文创藏品「${item.name || item.id}」`, 'success', { action: 'activate-collection', collectionId: String(item.id) });
                     }
                     await pause(STEP_SPACER_MS);
+                }
+            }
+
+            if (wantScoreReward) {
+                // 放在藏品激活之后：激活提升总评分，这里读到的是最新评分。
+                const candidates = await run('读取藏品评分奖励候选', 'read-score-reward', () => deps.getCollectionScoreRewardCandidates());
+                const list = candidates || [];
+                if (candidates && !list.length) {
+                    skip('no-score-reward', '藏品评分奖励暂无达标未领的档位');
+                } else if (list.length) {
+                    const scores = list.map((row) => number(row.score)).join('/');
+                    const result = await run('领取藏品评分奖励', 'claim-score-reward', () => deps.claimCollectionScoreReward());
+                    if (result && result.skipped) {
+                        skip('score-reward-skipped', '藏品评分奖励领取时服务端已无可领档位');
+                    } else if (result) {
+                        summary.collectionScore++;
+                        const rewardText = (result.rewards || []).map((item) => `${item.name || item.id}×${item.count}`).join('、');
+                        tlog(`已领取藏品评分奖励（达标档位 ${scores} 分）${rewardText ? `：${rewardText}` : ''}`, 'success', { action: 'claim-score-reward', scores });
+                        await pause(STEP_SPACER_MS);
+                    }
                 }
             }
         }
@@ -728,7 +751,7 @@ async function runTravelAutomation(automation, deps) {
         }
     }
 
-    tlog(`宠物旅行自动化本轮结束：领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、邀请 ${summary.invited}、蹭车 ${summary.companion}、明信片 ${summary.cards}、图鉴档位 ${summary.bookProgress}、藏品激活 ${summary.collections}、异常 ${summary.errors}`,
+    tlog(`宠物旅行自动化本轮结束：领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、邀请 ${summary.invited}、蹭车 ${summary.companion}、明信片 ${summary.cards}、图鉴档位 ${summary.bookProgress}、藏品激活 ${summary.collections}、评分奖励 ${summary.collectionScore}、异常 ${summary.errors}`,
         summary.errors ? 'error' : 'ok', summary);
     return { skipped: false, ...summary };
 }
@@ -1520,6 +1543,8 @@ function createTravelAutomation(ctx) {
             claimBookProgressReward: (target) => svc.claimBookProgressReward(target),
             getCollectionActivationCandidates: () => svc.getCollectionActivationCandidates(),
             activateCollection: (id) => svc.activateCollection(id),
+            getCollectionScoreRewardCandidates: () => svc.getCollectionScoreRewardCandidates(),
+            claimCollectionScoreReward: () => svc.claimCollectionScoreReward(),
             collectCheckState,
             accountId: resolveAccountId(ctx),
             seamless: buildSeamlessStore(ctx),
@@ -1617,6 +1642,7 @@ function createTravelAutomation(ctx) {
         petTravelAgreeCardRequest: (message) => getService().agreeTravelCardRequest(message),
         petTravelClaimBookProgress: (target) => getService().claimBookProgressReward(target),
         petTravelActivateCollection: (id) => getService().activateCollection(id),
+        petTravelClaimCollectionScore: () => getService().claimCollectionScoreReward(),
         petTravelUpgradeCollection: (id) => getService().upgradeCollection(id),
         petTravelSetCollectionDisplay: (id, displayed) => getService().setCollectionDisplay(id, displayed),
         petTravelRunTick: () => runTravelTick().then(() => ({ ok: true })),

@@ -71,6 +71,8 @@ function registerPetTravelRoutes({ app, provider, getAccountIdFromRequest, canAc
     // 图鉴进度奖励手动领取：{target} 档位 5/10/20/30/40。
     app.post('/api/activity/pet-travel/book-progress/claim', withAccount((accountId, req) => provider.claimPetTravelBookProgress(accountId, req.body && req.body.target)));
     // 文创藏品激活（0→1 星）/ 升星 / 展示：{collectionId}，展示再带 displayed。
+    // 藏品评分达标奖励手动领取（一次打包所有达标档，幂等）。
+    app.post('/api/activity/pet-travel/collection/claim-score', withAccount((accountId) => provider.claimPetTravelCollectionScore(accountId)));
     app.post('/api/activity/pet-travel/collection/activate', withAccount((accountId, req) => provider.activatePetTravelCollection(accountId, req.body && req.body.collectionId)));
     app.post('/api/activity/pet-travel/collection/upgrade', withAccount((accountId, req) => provider.upgradePetTravelCollection(accountId, req.body && req.body.collectionId)));
     app.post('/api/activity/pet-travel/collection/display', withAccount((accountId, req) => provider.setPetTravelCollectionDisplay(accountId, req.body && req.body.collectionId, req.body && req.body.displayed)));

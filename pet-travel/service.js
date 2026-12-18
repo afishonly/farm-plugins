@@ -219,7 +219,7 @@ function createTravelService(deps = {}) {
         return {
             total: (catalog.cards || []).length,
             owned: ownedCount,
-            rewards: (catalog.collection_rewards || []).map((r) => {
+            rewards: (catalog.collection_rewards || []).map((r, index) => {
                 const target = num(r.target);
                 return {
                     target,
@@ -228,7 +228,8 @@ function createTravelService(deps = {}) {
                     count: num(r.count),
                     reached: ownedCount >= target,
                     // 三态：claimed 已领（服务端 album.claimed）> claimable 达标可领 > locked 未达标。
-                    state: claimedTiers.has(target) ? 'claimed' : ownedCount >= target ? 'claimable' : 'locked',
+                    // claimed 存档位序号（1 起），不是门槛值。
+                    state: claimedTiers.has(index + 1) ? 'claimed' : ownedCount >= target ? 'claimable' : 'locked',
                 };
             }),
             items: (catalog.collections || []).map((c) => {
@@ -650,29 +651,35 @@ function createTravelService(deps = {}) {
         }
     }
 
-    // 图鉴进度只读快照（自动化用）：已收集种类 / 已领档位 / 达标未领档位。
+    // 图鉴档位：门槛升序，序号从 1 起。服务端 claimed 与领取请求都用序号，
+    // 不是门槛值（发门槛 10/20/30/40 会被判参数错误，第 1 档发 5 同样不对）。
+    function bookProgressTiers() {
+        return (catalog.collection_rewards || [])
+            .map((r) => num(r.target)).filter((t) => t > 0).sort((a, b) => a - b);
+    }
+
+    // 图鉴进度只读快照（自动化用）：已收集种类 / 已领档位序号 / 达标未领门槛。
     async function getBookProgress() {
         const book = await readCardBookOwned();
         const ownedCount = (catalog.cards || []).filter((c) => book.counts.has(str(c.id))).length;
-        const claimable = (catalog.collection_rewards || [])
-            .map((r) => num(r.target))
-            .filter((target) => target > 0 && ownedCount >= target && !book.claimed.has(target))
-            .sort((a, b) => a - b);
+        const claimable = bookProgressTiers()
+            .filter((target, index) => ownedCount >= target && !book.claimed.has(index + 1));
         return { owned: ownedCount, claimed: [...book.claimed].sort((a, b) => a - b), claimable };
     }
 
     async function claimBookProgressReward(targetInput) {
         const target = num(targetInput);
-        const valid = new Set((catalog.collection_rewards || []).map((r) => num(r.target)));
-        if (!valid.has(target)) throw new Error(`无效的图鉴进度档位: ${targetInput}`);
+        const tier = bookProgressTiers().indexOf(target) + 1;
+        if (!tier) throw new Error(`无效的图鉴进度档位: ${targetInput}`);
         try {
-            const reply = await client.claimBookProgressReward(target);
+            const reply = await client.claimBookProgressReward(tier);
             const claimed = ((reply.album && reply.album.claimed) || []).map(num).filter(Boolean);
             return {
                 ok: true,
                 alreadyClaimed: false,
                 target,
-                claimed: claimed.length ? claimed : [target],
+                tier,
+                claimed: claimed.length ? claimed : [tier],
                 items: (reply.items || []).map((item) => ({
                     id: str(item.id), count: num(item.count),
                     name: itemNames[str(item.id)] || '',
@@ -681,7 +688,7 @@ function createTravelService(deps = {}) {
         } catch (error) {
             const message = String((error && error.message) || error);
             if (/已领取|已领过|already|重复/.test(message)) {
-                return { ok: true, alreadyClaimed: true, target, claimed: [target], items: [] };
+                return { ok: true, alreadyClaimed: true, target, tier, claimed: [tier], items: [] };
             }
             throw error;
         }
@@ -704,6 +711,54 @@ function createTravelService(deps = {}) {
         if (!real || real.starLevel !== 0) return { ok: true, skipped: true, id, starLevel: real ? real.starLevel : 0 };
         const reply = await client.upgradeCollection(id);
         return { ok: true, id, starLevel: num(reply.star_level), ownCount: num(reply.own_count) };
+    }
+
+    // 藏品评分奖励档位（category=1 游戏配置 CollectionScoreReward 的 score 门槛）。
+    const COLLECTION_SCORE_THRESHOLDS = [400, 1000, 2000, 3100, 4300, 5800, 7800, 10500, 14200, 19300, 26100, 35100, 46700, 61500, 80100, 103100, 131100, 164900, 205200, 252900, 308800, 373800, 448900];
+
+    async function readCollectionScore() {
+        if (typeof client.getCollections !== 'function') return null;
+        try {
+            const reply = await client.getCollections();
+            const detail = (reply.details || []).find((row) => num(row.category) === 1);
+            if (!detail) return null;
+            return { currentScore: num(detail.current_score), claimedScore: num(detail.claimed_reward_score) };
+        } catch { return null; }
+    }
+
+    // 评分奖励候选（只读）：已达标未领的门槛列表；读不到返回 null 与无候选区分。
+    async function getCollectionScoreRewardCandidates() {
+        const score = await readCollectionScore();
+        if (!score) return null;
+        return COLLECTION_SCORE_THRESHOLDS
+            .filter((t) => t <= score.currentScore && t > score.claimedScore)
+            .map((t) => ({ score: t }));
+    }
+
+    // 一次领取打包所有达标档，服务端幂等；领取前复核候选，无候选直接跳过不发请求。
+    async function claimCollectionScoreReward() {
+        const candidates = await getCollectionScoreRewardCandidates();
+        if (!candidates || !candidates.length) return { ok: true, skipped: true, rewards: [] };
+        try {
+            const reply = await client.claimCollectionReward();
+            return {
+                ok: true,
+                skipped: false,
+                claimedScores: (reply.claimed_scores || []).map(num).filter(Boolean),
+                currentScore: num(reply.current_score),
+                claimedRewardScore: num(reply.claimed_reward_score),
+                rewards: (reply.total_rewards || []).map((item) => ({
+                    id: str(item.id), count: num(item.count),
+                    name: itemNames[str(item.id)] || '',
+                })),
+            };
+        } catch (error) {
+            const message = String((error && error.message) || error);
+            if (/已领取|已领过|already|重复|没有可领取|无可领取/.test(message)) {
+                return { ok: true, skipped: true, alreadyClaimed: true, rewards: [] };
+            }
+            throw error;
+        }
     }
 
     // 手动升星（面板用）：与激活同一协议，星级上限/材料由服务端判定。
@@ -812,6 +867,8 @@ function createTravelService(deps = {}) {
         claimBookProgressReward,
         getCollectionActivationCandidates,
         activateCollection,
+        getCollectionScoreRewardCandidates,
+        claimCollectionScoreReward,
         upgradeCollection,
         setCollectionDisplay,
         getTravelMap,

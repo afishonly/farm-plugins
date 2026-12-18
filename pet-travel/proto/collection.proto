@@ -61,3 +61,18 @@ message SwitchSceneDisplayRequest {
 message SwitchSceneDisplayReply {
     DisplaySlot display_slot = 1;
 }
+
+// 藏品评分达标奖励：一次领取打包所有达标档位，服务端幂等。
+message ClaimCollectionRewardRequest {
+    int32 category = 1;
+}
+message CollectionRewardItem {
+    int64 id = 1;
+    int64 count = 2;
+}
+message ClaimCollectionRewardReply {
+    repeated CollectionRewardItem total_rewards = 1;
+    int32 current_score = 2;
+    int32 claimed_reward_score = 3;
+    repeated int32 claimed_scores = 4 [packed = true];
+}
