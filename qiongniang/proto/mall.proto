@@ -17,7 +17,7 @@ message QnMallGoods {
     int64 end_time = 11;
     bool enabled = 12;
 }
-message QnGetMallListRequest { int64 slot_type = 1; }
+message QnGetMallListRequest { int64 slot_type = 1; bool is_manual_open = 2; int64 global_scene_id = 3; }
 message QnGetMallListReply { repeated bytes goods_list = 1; int64 timestamp = 2; }
 message QnPurchaseRequest { int64 goods_id = 1; int64 count = 2; }
 message QnPurchaseReply { int64 goods_id = 1; int64 count = 2; }

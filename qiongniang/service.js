@@ -139,7 +139,11 @@ function createClient(options = {}) {
         async listSeedGoods() {
             if (!sendMsg) throw new Error('琼酿协议客户端未接通宿主连接');
             const reqType = lookup('gamepb.mallpb.QnGetMallListRequest');
-            const body = Buffer.from(reqType.encode(reqType.create({ slot_type: 5 })).finish());
+            // 抓包实证：缺 is_manual_open/global_scene_id 时活动礼包
+            // 10007/10008 不进列表、直购报商品不可购买。
+            const body = Buffer.from(reqType.encode(reqType.create({
+                slot_type: 5, is_manual_open: true, global_scene_id: 1,
+            })).finish());
             const { body: replyBody } = await sendMsg('gamepb.mallpb.MallService', 'GetMallListBySlotType', body, 20000);
             const reply = lookup('gamepb.mallpb.QnGetMallListReply').decode(replyBody || []);
             const goodsType = lookup('gamepb.mallpb.QnMallGoods');
