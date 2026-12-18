@@ -74,6 +74,13 @@ message QnQueryRequest {
     int64 operate_type = 2;
 }
 
+message QnDailyQueryRequest {
+    message Params { int64 grant_id = 1; }
+    int64 activity_id = 1;
+    int64 operate_type = 2;
+    Params params = 103;
+}
+
 message QnClaimSeedRequest {
     message Params { int64 grant_id = 1; }
     int64 activity_id = 1;

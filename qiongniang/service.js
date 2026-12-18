@@ -109,8 +109,9 @@ function createClient(options = {}) {
         }),
         // 日种子领取状态只认日种子活动自己的回包：主活动回包里的
         // field_22 不是领取标记，拿它判已领会误判漏领。
-        queryDailySeed: () => operate('gamepb.activitypb.QnQueryRequest', {
+        queryDailySeed: () => operate('gamepb.activitypb.QnDailyQueryRequest', {
             activity_id: DAILY_ACTIVITY_ID, operate_type: OP_QUERY,
+            params: { grant_id: DAILY_GRANT_ID },
         }),
         claimSeed: () => operate('gamepb.activitypb.QnClaimSeedRequest', {
             activity_id: DAILY_ACTIVITY_ID, operate_type: OP_CLAIM_SEED,
