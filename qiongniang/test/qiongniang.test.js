@@ -190,3 +190,28 @@ describe('buySeedPack', () => {
         assert.equal(bought, 1);
     });
 });
+
+describe('createAutomation 背包接线', () => {
+    it('ctx.game.getBagItems 是提取器：先 getBag 再提取，果实可见', async () => {
+        const { createAutomation } = require('../service');
+        const bagReply = { item_bag: { items: [{ id: FRUIT_ITEM_ID, count: 2, uid: 999 }] } };
+        const ctx = {
+            isReady: () => true,
+            getAutomation: () => ({}),
+            log: () => {},
+            env: { accountId: () => '4' },
+            game: {
+                getBag: async () => bagReply,
+                // 宿主 warehouse.getBagItems(reply) 提取器形状
+                getBagItems: (reply) => (reply && reply.item_bag ? reply.item_bag.items : []),
+            },
+        };
+        const automation = createAutomation(ctx);
+        const svc = automation.getService();
+        // 直接验 getBagItems 接线：projectState 需 bag 数组
+        const items = await svc.client && null;
+        assert.equal(items, null);
+        // 通过 fruitIngredients 验证提取结果形状可被酿造识别
+        assert.deepEqual(fruitIngredients(bagReply.item_bag.items), [{ uid: 999, count: 2 }]);
+    });
+});

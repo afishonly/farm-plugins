@@ -421,7 +421,14 @@ function createAutomation(ctx) {
         if (service) return service;
         const warehouse = safeRequire('../../src/services/warehouse');
         const getBagItems = async () => {
-            if (ctx && ctx.game && typeof ctx.game.getBagItems === 'function') return ctx.game.getBagItems();
+            // 宿主 ctx.game.getBagItems 是 warehouse 的提取器
+            // getBagItems(bagReply)，无参调用恒返回 []（2026-12-18
+            // 实测果实/金豆余额恒 0、酿造看不到果实）；必须先
+            // getBag() 拿回包再提取。
+            if (ctx && ctx.game && typeof ctx.game.getBag === 'function'
+                && typeof ctx.game.getBagItems === 'function') {
+                return ctx.game.getBagItems(await ctx.game.getBag());
+            }
             if (warehouse && typeof warehouse.getBag === 'function') {
                 const bag = await warehouse.getBag();
                 return warehouse.getBagItems ? warehouse.getBagItems(bag) : ((bag && bag.items) || []);
