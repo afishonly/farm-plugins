@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 
 const {
     createService, projectState, fruitIngredients, balanceOf,
-    ACTIVITY_BEGIN, FRUIT_ITEM_ID, REWARD_ITEM_ID,
+    ACTIVITY_BEGIN, ACTIVITY_END, FRUIT_ITEM_ID, REWARD_ITEM_ID,
 } = require('../service');
 
 const NOW = ACTIVITY_BEGIN + 3600;
@@ -96,12 +96,12 @@ describe('runTick', () => {
         ]);
         const svc = createService({
             client,
-            getBagItems: async () => [{ id: FRUIT_ITEM_ID, count: 12, uid: 777 }],
+            getBagItems: async () => [{ id: FRUIT_ITEM_ID, count: 24, uid: 777 }],
             nowSec: () => NOW,
         });
         const r = await svc.runTick({}, async () => {});
         assert.deepEqual(client.calls.filter(c => c !== 'query' && c !== 'queryDaily'), [
-            'claim', ['start', [{ uid: 777, count: 12 }]], 'continue', 'continue', 'share', 'settle',
+            'claim', ['start', [{ uid: 777, count: 24 }]], 'continue', 'continue', 'share', 'settle',
         ]);
         assert.ok(r.actions.some(a => a.includes('金豆豆×150')));
     });
@@ -128,6 +128,55 @@ describe('runTick', () => {
         });
         await svc.runTick({}, async () => {});
         assert.deepEqual(client.calls.filter(c => c !== 'query' && c !== 'queryDaily'), ['continue', 'share', 'settle']);
+    });
+
+    it('小批量自动不投入攒批（逐轮取整吃加成），活动最后24小时清仓', async () => {
+        const client = fakeClient([reply({ claimed: true })]);
+        const svc = createService({
+            client,
+            getBagItems: async () => [{ id: FRUIT_ITEM_ID, count: 4, uid: 555 }],
+            nowSec: () => NOW,
+        });
+        const r = await svc.runTick({}, async () => {});
+        assert.deepEqual(client.calls.filter(c => c !== 'query' && c !== 'queryDaily'), []);
+        assert.deepEqual(r.actions, []);
+        // 最后 24 小时：4 个也清仓酿造出售
+        const client2 = fakeClient([
+            reply({ claimed: true }),
+            reply({ claimed: true }),
+            reply({ claimed: true, brew: { base_gold: 4, current_round: 1, max_rounds: 3 } }),
+            reply({ claimed: true, brew: { base_gold: 4, current_round: 2, max_rounds: 3 } }),
+            reply({ claimed: true, brew: { base_gold: 4, current_round: 3, max_rounds: 3 } }),
+            reply({ claimed: true, brew: {} }),
+        ]);
+        const svc2 = createService({
+            client: client2,
+            getBagItems: async () => [{ id: FRUIT_ITEM_ID, count: 4, uid: 555 }],
+            nowSec: () => ACTIVITY_END - 3600,
+        });
+        await svc2.runTick({}, async () => {});
+        assert.deepEqual(client2.calls.filter(c => c !== 'query' && c !== 'queryDaily'), [
+            ['start', [{ uid: 555, count: 4 }]], 'continue', 'continue', 'share', 'settle',
+        ]);
+    });
+
+    it('手动酿造不受攒批门槛限制', async () => {
+        const client = fakeClient([
+            reply({ claimed: true }),
+            reply({ claimed: true, brew: { base_gold: 4, current_round: 1, max_rounds: 3 } }),
+            reply({ claimed: true, brew: { base_gold: 4, current_round: 2, max_rounds: 3 } }),
+            reply({ claimed: true, brew: { base_gold: 4, current_round: 3, max_rounds: 3 } }),
+            reply({ claimed: true, brew: {} }),
+        ]);
+        const svc = createService({
+            client,
+            getBagItems: async () => [{ id: FRUIT_ITEM_ID, count: 4, uid: 555 }],
+            nowSec: () => NOW,
+        });
+        await svc.brewAndSell(async () => {});
+        assert.deepEqual(client.calls.filter(c => c !== 'query' && c !== 'queryDaily'), [
+            ['start', [{ uid: 555, count: 4 }]], 'continue', 'continue', 'share', 'settle',
+        ]);
     });
 
     it('开关关掉不跑；活动外不跑', async () => {

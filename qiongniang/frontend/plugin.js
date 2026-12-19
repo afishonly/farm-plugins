@@ -109,7 +109,7 @@ function mount(el) {
           <div class="qn-row"><span>酿造进度</span><span>${esc(brewText)}</span></div>
           <button class="qn-btn" data-act="brew" ${busy ? 'disabled' : ''}>
             ${busy === 'brew' ? '酿造中…' : '全选投入酿造并分享出售'}</button>
-          <div class="qn-muted">自动化开关在设置「日常与活动」：每天自动领种子 / 自动酿造出售，默认开。</div>
+          <div class="qn-muted">自动化开关在设置「日常与活动」：每天自动领种子 / 自动酿造出售，默认开。自动酿造攒满 20 个再投入（小批量逐轮取整会吃掉加成），活动最后一天清仓；手动按钮立即酿造。</div>
         </div>
       </div>`;
     el.querySelectorAll('[data-act]').forEach((btn) => {

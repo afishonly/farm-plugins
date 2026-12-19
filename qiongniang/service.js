@@ -3,7 +3,11 @@
  *
  * 活动 2026-12-18 14:00 ~ 12-25 24:00：每日领黑布林种子 20017×24，
  * 黑布林果实 40017 投入酿造、逐轮到第 3 轮、分享后 1.5 倍出售得
- * 金豆豆 1005。机制（用户定版）：小号种黑布林成熟等大号先偷，大号
+ * 金豆豆 1005。每轮报价 total=floor(上轮 total×quotePrice/basePrice)
+ * 逐轮取整（2026-12-19 抓包实证：50→55→66→72，分享×1.5=108）；
+ * 小批量每轮小数被截掉、加成全丢（4 个三轮仍是 4），故自动酿造
+ * 攒满 MIN_AUTO_BREW_BATCH 再投入，活动最后 24 小时清仓任意量。
+ * 机制（用户定版）：小号种黑布林成熟等大号先偷，大号
  * 偷果实后酿造出售得金豆——收获本身不直接给金豆。
  *
  * 自动化两个开关（缺键默认开，宿主 DEFAULT_AUTOMATION 注册后关得住）：
@@ -37,6 +41,8 @@ const ALREADY_CLAIMED_CODE = 1034014;
 const ACTIVITY_BEGIN = 1797573600; // 2026-12-18 14:00 CST
 const ACTIVITY_END = 1798214400;   // 2026-12-26 00:00 CST
 const STEP_SPACER_MS = 800;
+const MIN_AUTO_BREW_BATCH = 20;
+const FLUSH_BEFORE_END_SEC = 24 * 3600;
 const CHECK_INTERVAL_MS = 10 * 60 * 1000;
 const INITIAL_DELAY_MS = 190_000;
 const CHECK_PHASE_MS = 5 * 60 * 1000;
@@ -235,6 +241,7 @@ function projectState(reply, bagItems, nowSec, dailyReply) {
         guaranteedPrice: num(brew.guaranteed_price),
         quotePrices: (Array.isArray(brew.quote_prices) ? brew.quote_prices : []).map(num),
         quoteTotals: (Array.isArray(brew.quote_totals) ? brew.quote_totals : []).map(num),
+        autoBrewMinBatch: MIN_AUTO_BREW_BATCH,
     };
 }
 
@@ -300,13 +307,17 @@ function createService(deps = {}) {
      * 已开始未满轮→逐轮继续到 maxRounds；满轮/已完成→分享上报后出售。
      * 每步后重查状态，不用旧快照推进；步间隔 800ms。
      */
-    async function brewAndSell(pause) {
+    async function brewAndSell(pause, options = {}) {
         const wait = typeof pause === 'function' ? pause : (ms) => new Promise(r => setTimeout(r, ms));
+        const minBatch = Math.max(0, num(options.minBatch));
         let state = await getState();
         const actions = [];
         if (!state.started && !state.finished) {
             if (!state.fruitIngredients.length) return { actions, state, skipped: 'no-fruit' };
             const total = state.fruitIngredients.reduce((s, i) => s + i.count, 0);
+            // 自动攒批：未满门槛不投入（逐轮取整会吃掉小批量加成）；
+            // 已开始的酿造不受门槛影响，照常续完。手动调用 minBatch=0。
+            if (total < minBatch) return { actions, state, skipped: 'accumulating', fruitTotal: total, minBatch };
             await client.startBrew(state.fruitIngredients);
             await wait(STEP_SPACER_MS);
             state = await getState();
@@ -363,7 +374,8 @@ function createService(deps = {}) {
             }
         }
         if (brewOn && (state.started || state.finished || state.fruitIngredients.length)) {
-            const r = await brewAndSell(pause);
+            const minBatch = now >= ACTIVITY_END - FLUSH_BEFORE_END_SEC ? 1 : MIN_AUTO_BREW_BATCH;
+            const r = await brewAndSell(pause, { minBatch });
             for (const a of r.actions) {
                 result.actions.push(a);
                 log('活动', `琼酿换万金：${a}`, { module: 'activity' });
@@ -533,4 +545,6 @@ module.exports = {
     ACTIVITY_BEGIN,
     ACTIVITY_END,
     CHECK_INTERVAL_MS,
+    MIN_AUTO_BREW_BATCH,
+    FLUSH_BEFORE_END_SEC,
 };
