@@ -881,9 +881,9 @@ describe('同游（通用版）', () => {
         assert.ok(!calls.includes('withdraw'));
     });
 
-    it('按接受名单接车：刚发车/慢车也接，选狗不排除比熊，带最便宜食物', async () => {
+    it('按接受名单接车：刚发车/慢车也接，选狗不排除比熊，不带乘客食物/玩具', async () => {
         const state = baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '好友甲', durationSec: 20000, field6: 60, inviteCode: 'code-1' }] },
+            invites: { sent: [], received: [{ state: 64, uid: '111', nickname: '好友甲', durationSec: 20000, field6: 60, inviteCode: 'code-1' }] },
         });
         const { deps, calls } = mockTravelDeps(state);
         const summary = await runTravelAutomation(acceptAuto, deps);
@@ -891,9 +891,11 @@ describe('同游（通用版）', () => {
         assert.equal(summary.errors, 0);
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
         assert.equal(place[1].dogId, '90031');
-        assert.equal(place[1].foodId, '8010011');
+        // 乘客 food/toy 全省略（带了报 1049001），flag 填邀请 state 不是 1。
+        assert.equal(place[1].foodId, '');
+        assert.equal(place[1].toyId, '');
         assert.equal(place[1].companionUid, '111');
-        assert.equal(place[1].companionFlag, 1);
+        assert.equal(place[1].companionFlag, 64);
         assert.equal(place[1].inviteCode, 'code-1');
     });
 

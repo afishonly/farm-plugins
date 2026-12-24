@@ -28,8 +28,8 @@ function registerPetTravelRoutes({ app, provider, getAccountIdFromRequest, canAc
     app.get('/api/activity/pet-travel/card/holders', withAccount((accountId, req) => provider.getPetTravelCardHolders(accountId, req.query && req.query.cardId)));
 
     // 出发：foodId / toyId / dogId 缺省用配置默认值，foodCount 可多份（每份叠加时长）。
-    // 同游出发（接受邀请）再带 companionUid + companionFlag=1 + inviteCode
-    //（抓包 field 4/5/6，接受邀请没有单独方法，带同游字段出发即上车）。
+    // 同游出发（接受邀请）再带 companionUid + companionFlag=邀请state + inviteCode，
+    // 不带乘客 food/toy（带了报 1049001，2026-12-25 抓包；service 层强制剥掉）。
     app.post('/api/activity/pet-travel/place', withAccount((accountId, req) => provider.placePetTravelItem(accountId, {
         foodId: req.body && req.body.foodId,
         foodCount: req.body && req.body.foodCount,

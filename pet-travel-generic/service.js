@@ -320,6 +320,10 @@ function createTravelService(deps = {}) {
                 field6: num(row.field_6),
                 field8: num(row.field_8),
                 inviteCode: String(row.invite_code || ''),
+                // 车主行囊（2026-12-25 抓包 field10/11/12），透传备用。
+                ownerToy: row.owner_toy ? { id: str(row.owner_toy.id), count: num(row.owner_toy.count) } : null,
+                ownerDogId: str(row.owner_dog_id),
+                ownerFood: row.owner_food ? { id: str(row.owner_food.id), count: num(row.owner_food.count) } : null,
                 // 实测回包没有时间字段（只有 duration_sec 整段时长）；若服务端
                 // 以后下发出发/过期时刻，透传给自动化按上车窗口紧迫度排序。
                 beginTime: num(row.begin_time ?? row.invited_at ?? row.created_at),
@@ -539,18 +543,22 @@ function createTravelService(deps = {}) {
     }
 
     async function placeTravelItem(input = {}) {
-        const foodId = input.foodId || input.food_id;
-        const toyId = input.toyId || input.toy_id;
+        const companionUid = input.companionUid || input.companion_uid || 0;
+        // 同游上车行囊是车主的，乘客自带 food/toy 报 1049001「不是行囊道具」
+        // （2026-12-25 抓包：接受邀请 PlaceItem 两字段全省略）。有 companionUid
+        // 时强制省略 food/toy，旧调用方带了也剥掉；companionFlag 填邀请 state。
+        const foodId = companionUid ? '' : (input.foodId || input.food_id);
+        const toyId = companionUid ? '' : (input.toyId || input.toy_id);
         const dogId = input.dogId || input.dog_id;
-        if (!foodId) throw new Error('出发需要先选行囊食物');
+        if (!foodId && !companionUid) throw new Error('出发需要先选行囊食物');
         if (!dogId) throw new Error('出发需要先选宠物犬');
         const reply = await client.placeItem({
-            foodId: String(foodId),
+            foodId: foodId ? String(foodId) : '',
             foodCount: Number(input.foodCount || input.food_count || 1),
             toyId: toyId ? String(toyId) : '',
             toyCount: Number(input.toyCount || input.toy_count || 1),
             dogId: String(dogId),
-            companionUid: input.companionUid || input.companion_uid || 0,
+            companionUid,
             companionFlag: input.companionFlag || input.companion_flag || 0,
             inviteCode: input.inviteCode || input.invite_code || '',
         });

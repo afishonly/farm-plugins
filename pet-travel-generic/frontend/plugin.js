@@ -382,7 +382,7 @@ function mount(el) {
     else {
       html += '<div class="pt-list">';
       for (const inv of invites.received) {
-        html += `<div class="pt-item"><div><b>${esc(inv.nickname || inv.uid)}</b><span class="pt-muted"> uid ${esc(inv.uid)} · 行程约 ${inv.durationMin || Math.round((inv.durationSec || 0) / 60)} 分钟</span></div><div class="pt-actions"><button class="pt-btn small primary" data-action="accept-invite" data-uid="${esc(inv.uid)}" data-code="${esc(inv.inviteCode || '')}" ${actionBusy ? 'disabled' : ''}>带出行页选的狗接受</button></div></div>`;
+        html += `<div class="pt-item"><div><b>${esc(inv.nickname || inv.uid)}</b><span class="pt-muted"> uid ${esc(inv.uid)} · 行程约 ${inv.durationMin || Math.round((inv.durationSec || 0) / 60)} 分钟</span></div><div class="pt-actions"><button class="pt-btn small primary" data-action="accept-invite" data-uid="${esc(inv.uid)}" data-code="${esc(inv.inviteCode || '')}" data-state="${esc(inv.state || '')}" ${actionBusy ? 'disabled' : ''}>带出行页选的狗接受</button></div></div>`;
       }
       html += '</div>';
     }
@@ -519,14 +519,15 @@ function mount(el) {
         if (action === 'unlock-card') { void doAction('碎片解锁明信片', () => callApi('/api/activity/pet-travel/card/unlock', { method: 'POST', body: JSON.stringify({ cardId: btn.getAttribute('data-card') }) })); return; }
         if (action === 'send-invite') { void doAction('邀请同游', () => callApi('/api/activity/pet-travel/invite/send', { method: 'POST', body: JSON.stringify({ uid: btn.getAttribute('data-uid') }) })); return; }
         if (action === 'accept-invite') {
-          // 接受邀请没有单独方法：带同游字段出发即上车，用出行页选的狗和食物。
-          if (!selectedDogId || !selectedFoodId) { toast('先在出行页选好宠物犬和行囊食物再接受', 'error'); return; }
+          // 接受邀请没有单独方法：带同游字段出发即上车，只用出行页选的狗。
+          // 乘客不带 food/toy（行囊是车主的，带了报 1049001），
+          // companionFlag 填邀请 state（填 1 报 1049018），2026-12-25 抓包。
+          if (!selectedDogId) { toast('先在出行页选好宠物犬再接受', 'error'); return; }
           void doAction('接受同游邀请', () => callApi('/api/activity/pet-travel/place', {
             method: 'POST',
             body: JSON.stringify({
-              foodId: selectedFoodId, foodCount: 1, toyId: selectedToyId || undefined, toyCount: 1,
               dogId: selectedDogId, companionUid: btn.getAttribute('data-uid'),
-              companionFlag: 1, inviteCode: btn.getAttribute('data-code') || '',
+              companionFlag: Number(btn.getAttribute('data-state')) || 0, inviteCode: btn.getAttribute('data-code') || '',
             }),
           }));
           return;
