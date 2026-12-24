@@ -824,9 +824,9 @@ describe('同游联动', () => {
         assert.deepEqual(calls, [['invite', '1006806548']]);
     });
 
-    it('蹭车方 15 点：接白名单邀请，护主犬空闲可派（比熊排除），带最便宜食物', async () => {
+    it('蹭车方 15 点：接白名单邀请，护主犬空闲可派（比熊排除），不带乘客食物/玩具', async () => {
         const state = baseState({
-            invites: { sent: [], received: [{ state: 1, uid: '111', nickname: '小号1', durationSec: 11952, field6: 3600, inviteCode: 'code-1' }] },
+            invites: { sent: [], received: [{ state: 64, uid: '111', nickname: '小号1', durationSec: 11952, field6: 3600, inviteCode: 'code-1' }] },
         });
         const { deps, calls } = mockCompanionDeps(state, NOW_15);
         const summary = await runTravelAutomation(riderAuto, deps);
@@ -834,9 +834,11 @@ describe('同游联动', () => {
         assert.equal(summary.errors, 0);
         const place = calls.find((c) => Array.isArray(c) && c[0] === 'place');
         assert.equal(place[1].dogId, '90021');
-        assert.equal(place[1].foodId, '8010011');
+        // 乘客 food/toy 全省略（带了报 1049001），flag 填邀请 state 不是 1。
+        assert.equal(place[1].foodId, '');
+        assert.equal(place[1].toyId, '');
         assert.equal(place[1].companionUid, '111');
-        assert.equal(place[1].companionFlag, 1);
+        assert.equal(place[1].companionFlag, 64);
         assert.equal(place[1].inviteCode, 'code-1');
     });
 

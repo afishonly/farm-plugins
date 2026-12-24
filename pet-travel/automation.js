@@ -1193,15 +1193,14 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
         skip('no-rider-dog', '没有可接车的空闲宠物犬（比熊锁死，护主犬守护中或 20 点后排除，其余休息/旅行中）');
         return false;
     }
-    const acquired = await acquireFood(automation, deps, state, ctx, pickCheapestFood);
-    if (!acquired) return false;
-    const freshDog = rankTravelDogs(acquired.state && acquired.state.dogs)
+    // 蹭车不带乘客 food/toy（行囊是车主的，带了报 1049001，2026-12-25 抓包），
+    // 也不用为乘客买食物。
+    const freshDog = rankTravelDogs(state && state.dogs)
         .find((row) => String(row.id) === String(dog.id));
     if (!freshDog || !canTravel(freshDog)) {
-        skip('dog-state-changed', '购买后宠物犬状态变化，本轮不接车，下一轮重新判断');
+        skip('dog-state-changed', '宠物犬状态变化，本轮不接车，下一轮重新判断');
         return false;
     }
-    const toy = pickTravelToy(acquired.state);
     // 逐张试邀请：旧邀请可能已失效（服务端回「当前邀请已失效」），
     // 不能因为第一张失效就放弃后面新鲜的邀请。
     let trip = null;
@@ -1209,8 +1208,8 @@ async function acceptCompanionInvite(automation, deps, state, ctx, whitelist, ho
     for (const candidate of received) {
         usedInvite = candidate;
         trip = await run('蹭车出发', 'companion-place', () => placeWithSettleFallback(automation, deps, ctx, {
-            foodId: acquired.food.id,
-            toyId: toy ? toy.id : '',
+            foodId: '',
+            toyId: '',
             dogId: dog.id,
             foodCount: 1,
             toyCount: 1,
