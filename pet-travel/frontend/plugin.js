@@ -369,6 +369,13 @@ function mount(el) {
       html += `<option value="spot" ${companionConfig.departDog === 'spot' ? 'selected' : ''}>斑点狗</option>`;
       html += `<option value="corgi" ${companionConfig.departDog === 'corgi' ? 'selected' : ''}>柯基</option>`;
       html += `<option value="rural" ${companionConfig.departDog === 'rural' ? 'selected' : ''}>田园犬</option>`;
+      html += `<option value="any" ${companionConfig.departDog === 'any' ? 'selected' : ''}>任意狗随意出发（比熊在家看护）</option>`;
+      html += '</select></div>';
+    }
+    if (role === 'rider') {
+      html += '<div class="pt-field"><label>接车口径</label><select data-companion="departDog">';
+      html += `<option value="bichon" ${companionConfig.departDog !== 'any' ? 'selected' : ''}>只接比熊/护主犬快车（大号）</option>`;
+      html += `<option value="any" ${companionConfig.departDog === 'any' ? 'selected' : ''}>接任意狗的车（小号配对，比熊在家看护）</option>`;
       html += '</select></div>';
     }
     if (role === 'rider' || role === 'both') {

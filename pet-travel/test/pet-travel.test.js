@@ -1105,6 +1105,42 @@ describe('同游联动', () => {
         assert.equal(place[1].dogId, '90002');
     });
 
+    it('任意出发小号：比熊休息也不等，派歇够的其它狗，比熊歇够在家看护', async () => {
+        assert.equal(resolveDepartDogName('any'), '任意犬');
+        // 比熊休息中、看护位空着：柯基出发，看护先补空闲狗。
+        const resting = baseState({ guardDogId: '' });
+        resting.dogs = resting.dogs.filter((d) => d.name !== '护主犬')
+            .map((d) => (d.name === '比熊犬' ? { ...d, state: 3, resting: true, restRemainingSec: 3600 } : d));
+        const a = mockCompanionDeps(resting, NOW_15);
+        const summaryA = await runTravelAutomation(
+            { ...inviterAuto, travel_companion_depart_dog: 'any', travel_companion_seamless: false }, a.deps);
+        assert.equal(summaryA.trip, 1);
+        assert.equal(a.calls.find((c) => Array.isArray(c) && c[0] === 'place')[1].dogId, '90011');
+        // 比熊空闲在家：先启用比熊看护，再派柯基出发，不派比熊。
+        const home = baseState({ guardDogId: '' });
+        home.dogs = home.dogs.filter((d) => d.name !== '护主犬');
+        const b = mockCompanionDeps(home, NOW_15);
+        const summaryB = await runTravelAutomation(
+            { ...inviterAuto, travel_companion_depart_dog: 'any', travel_companion_seamless: false }, b.deps);
+        assert.equal(summaryB.trip, 1);
+        assert.ok(b.calls.some((c) => Array.isArray(c) && c[0] === 'deploy' && c[1] === '90031'));
+        assert.equal(b.calls.find((c) => Array.isArray(c) && c[0] === 'place')[1].dogId, '90011');
+    });
+
+    it('任意配对蹭车方：接任意时长的慢车，带非比熊狗，比熊看护', async () => {
+        const state = baseState({
+            guardDogId: '',
+            invites: { sent: [], received: [{ state: 64, uid: '111', nickname: '配对小号', durationSec: 16000, field6: 3600, inviteCode: 'slow-any' }] },
+        });
+        state.dogs = state.dogs.filter((d) => d.name !== '护主犬');
+        const { deps, calls } = mockCompanionDeps(state, NOW_15);
+        const summary = await runTravelAutomation(
+            { ...riderAuto, travel_companion_depart_dog: 'any', travel_companion_dog_pref: '柯基' }, deps);
+        assert.equal(summary.companion, 1);
+        assert.equal(calls.find((c) => Array.isArray(c) && c[0] === 'place')[1].dogId, '90011');
+        assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'deploy' && c[1] === '90031'));
+    });
+
     it('凑犬种：优先选车上没有的种类，都有了随便带', () => {
         recordCarSpecies('car-x', '护主犬');
         recordCarSpecies('car-x', '柯基');
