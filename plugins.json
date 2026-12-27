@@ -3,22 +3,22 @@
     {
       "id": "pet-travel",
       "name": "川蜀纪行·宠物旅行",
-      "version": "1.2.44",
-      "package": "packages/pet-travel-1.2.44.tar.gz",
-      "sha256": "7818242c1ed89804ce6cbc31460c4fc354c6b57ff13030013ca7529c5f868b0f",
-      "size": 66593,
+      "version": "1.2.45",
+      "package": "packages/pet-travel-1.2.45.tar.gz",
+      "sha256": "ccccd439d7fa60eeff33a1552ffd5367eb5d3c71c27d16f8f6a3c4ff751a08b8",
+      "size": 67855,
       "notes": "2026-12-11 17:00 至 2027-01-09 23:59",
-      "publishedAt": 1798129634541
+      "publishedAt": 1798374311184
     },
     {
       "id": "pet-travel-generic",
       "name": "川蜀纪行·宠物旅行（通用版）",
-      "version": "1.3.1",
-      "package": "packages/pet-travel-generic-1.3.1.tar.gz",
-      "sha256": "312024620db5a8867be88f1e1b7e2fc00d43265a88ae1d43b1462bcf1b05c7fd",
-      "size": 53227,
+      "version": "1.3.2",
+      "package": "packages/pet-travel-generic-1.3.2.tar.gz",
+      "sha256": "3641fdc390345d9eec74e68100d44c89cf1813d657a036168033ee7e162af62d",
+      "size": 54578,
       "notes": "2026-12-11 17:00 至 2027-01-09 23:59",
-      "publishedAt": 1798129825107
+      "publishedAt": 1798374311238
     },
     {
       "id": "solar-calendar",

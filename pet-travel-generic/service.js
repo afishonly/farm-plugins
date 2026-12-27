@@ -138,6 +138,93 @@ function createTravelService(deps = {}) {
         };
     }
 
+
+    // 日记奖励 field 7 有两种 wire 形态，proto 里按 bytes 原样接收、这里展开：
+    //   旧版扁平 Item：{1: id, 2: count}
+    //   现行分组：{1: kind, 2: [ {1: Item{1: id, 2: count}}, … ]}
+    //   （kind 5=经验 / 1=道具 / 2=明信片 / 7=未知分组；只展开 parts，不看 kind 含义。
+    //    旧版按 Item 解分组会把 kind 当物品 id、count 读不到变 0，界面显示「未知物品 5×0」。）
+    function readWireFields(buf) {
+        const fields = [];
+        let pos = 0;
+        const readVarint = () => {
+            let value = 0n;
+            let shift = 0n;
+            while (pos < buf.length) {
+                const byte = buf[pos++];
+                value |= BigInt(byte & 0x7f) << shift;
+                if (!(byte & 0x80)) return value;
+                shift += 7n;
+            }
+            throw new Error('truncated varint');
+        };
+        while (pos < buf.length) {
+            const tag = readVarint();
+            const field = Number(tag >> 3n);
+            const wire = Number(tag & 7n);
+            if (wire === 0) {
+                fields.push({ field, wire, value: readVarint() });
+            } else if (wire === 2) {
+                const len = Number(readVarint());
+                if (pos + len > buf.length) throw new Error('truncated length-delimited field');
+                fields.push({ field, wire, value: buf.subarray(pos, pos + len) });
+                pos += len;
+            } else if (wire === 5) {
+                fields.push({ field, wire, value: buf.subarray(pos, pos + 4) });
+                pos += 4;
+            } else if (wire === 1) {
+                fields.push({ field, wire, value: buf.subarray(pos, pos + 8) });
+                pos += 8;
+            } else {
+                throw new Error(`unsupported wire type ${wire}`);
+            }
+        }
+        return fields;
+    }
+
+    function itemFromWire(buf) {
+        let id = 0n;
+        let count = 0n;
+        for (const f of readWireFields(buf)) {
+            if (f.wire !== 0) continue;
+            if (f.field === 1) id = f.value;
+            else if (f.field === 2) count = f.value;
+        }
+        return id > 0n ? { id: id.toString(), count: Number(count) } : null;
+    }
+
+    function diaryRewardItems(rewards) {
+        const items = [];
+        for (const entry of Array.isArray(rewards) ? rewards : []) {
+            try {
+                if (Buffer.isBuffer(entry) || entry instanceof Uint8Array) {
+                    const buf = Buffer.from(entry);
+                    const fields = readWireFields(buf);
+                    const parts = fields.filter((f) => f.field === 2 && f.wire === 2);
+                    if (!parts.length) {
+                        const item = itemFromWire(buf); // 旧版扁平 Item
+                        if (item) items.push(item);
+                        continue;
+                    }
+                    for (const part of parts) {
+                        // part = {1: Item}；也兼容 part 本身就是 Item 的写法。
+                        const inner = readWireFields(part.value).find((f) => f.field === 1 && f.wire === 2);
+                        const item = itemFromWire(inner ? inner.value : part.value);
+                        if (item) items.push(item);
+                    }
+                } else if (entry && Array.isArray(entry.parts)) {
+                    for (const part of entry.parts) {
+                        const item = part && (part.item || part);
+                        if (item && str(item.id)) items.push(item);
+                    }
+                } else if (entry && str(entry.id)) {
+                    items.push(entry);
+                }
+            } catch { /* 单条奖励解不开就跳过，不拖垮整篇日记 */ }
+        }
+        return items.filter((item) => str(item.id) && num(item.count) > 0);
+    }
+
     function countById(items) {
         const map = new Map();
         for (const row of Array.isArray(items) ? items : []) {
@@ -267,7 +354,7 @@ function createTravelService(deps = {}) {
                 city: String(row.city || row.city_name || ''),
                 dogName: String(row.dog_name || ''),
                 dogId: str(row.dog_id),
-                rewards: (row.rewards || []).map(itemDto),
+                rewards: diaryRewardItems(row.rewards).map(itemDto),
                 dateText: String(row.date_text || ''),
                 weather: String(row.weather || ''),
                 companionName: String(row.companion_name || ''),

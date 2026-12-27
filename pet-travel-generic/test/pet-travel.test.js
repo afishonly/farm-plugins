@@ -84,6 +84,51 @@ describe('协议编解码（抓包实测值）', () => {
         assert.equal(Buffer.from(diariesType.encode(diariesType.create({ field_1: 0 })).finish()).toString('hex'), '');
     });
 
+
+    it('日记奖励：现行分组 {kind, parts:[{item}]} 展开真物品，旧扁平 Item 仍兼容（不再显示未知物品 5×0）', async () => {
+        const varint = (n) => {
+            const out = [];
+            let v = BigInt(n);
+            do { let b = Number(v & 0x7fn); v >>= 7n; if (v) b |= 0x80; out.push(b); } while (v);
+            return Buffer.from(out);
+        };
+        const field = (num, buf) => Buffer.concat([varint((num << 3) | 2), varint(buf.length), buf]);
+        const item = (id, count) => Buffer.concat([varint(8), varint(id), varint(16), varint(count)]);
+        const group = (kind, items) => Buffer.concat([
+            varint(8), varint(kind),
+            ...items.map(([id, count]) => field(2, field(1, item(id, count)))),
+        ]);
+        const grouped = [group(5, [[1103, 259]]), group(1, [[70110003, 1]]), group(2, [[1700002, 1]]), group(7, [[1005, 20]])];
+        const svc = fixtureService({
+            client: {
+                getDiaries: async () => ({
+                    diaries: [
+                        { state: 1, created_at: 1796984439, content: '<b>我同<color=#ff7418>【属于2】</color>的牧羊犬</b>', city: '成都', rewards: grouped },
+                        { state: 1, created_at: 1796980000, content: '', city: '都江堰', rewards: [item(1103, 288), item(1005, 20)] },
+                    ],
+                }),
+            },
+        });
+        const { diaries } = await svc.getTravelDiaries();
+        assert.deepEqual(
+            diaries[0].rewards.map((r) => [r.name, r.count]),
+            [['探险经验', 259], ['小铜锅', 1], ['变脸', 1], ['金豆豆', 20]],
+        );
+        assert.deepEqual(
+            diaries[1].rewards.map((r) => [r.name, r.count]),
+            [['探险经验', 288], ['金豆豆', 20]],
+        );
+        // proto 里 rewards 按 bytes 接收：分组字节往返不丢、不误解。
+        const root = loadRoot();
+        const replyType = root.lookupType('gamepb.travelpb.GetDiariesReply');
+        const bytes = Buffer.from(replyType.encode(replyType.create({
+            diaries: [{ state: 1, city: '成都', rewards: grouped }],
+        })).finish());
+        const decoded = replyType.decode(bytes);
+        assert.equal(decoded.diaries[0].rewards.length, 4);
+        assert.ok(Buffer.from(decoded.diaries[0].rewards[0]).equals(grouped[0]));
+    });
+
     it('TravelData 编解码往返：等级/行程/结算/信件字段一致', () => {
         const root = loadRoot();
         const type = root.lookupType('gamepb.travelpb.TravelData');

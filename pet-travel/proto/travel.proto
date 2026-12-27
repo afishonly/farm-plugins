@@ -198,7 +198,10 @@ int64 field_1 = 1;
 // 4:"成都", 6:"斑点狗", 7:[{1103,288},{70110003,1},{1700001,1},{70110003,1},{1005,20}],
 // 8:4010101, 10:90003, 11:<uid varint>, 12:"2026年12月11日", 13:"晴",
 // 14:"成都", 16:4010101, 18:"非仙"}
-// 7 是本次旅行的全部奖励（基础 288 + 随机 + 事件卡 + 剩余 + 信件 20），与结算单一致。
+// 7 是本次旅行的全部奖励，与结算单一致。注意 wire 形态变过：旧抓包是扁平
+// Item 列表，现行是分组 {1: kind, 2: [{1: Item}, …]}（kind 5=经验/1=道具/
+// 2=明信片/7=未知分组）。按 Item 解分组会把 kind 当物品 id 显示成「未知物品
+// 5×0」，所以这里按 bytes 原样接收，service.js 的 diaryRewardItems 兼容两种形态展开。
 message TravelDiary {
 int64 state = 1; // 1 = 已查看（界面盖「已查看」印章）
 int64 created_at = 2;
@@ -206,7 +209,7 @@ string content = 3; // 富文本：<b>…</b> / <color=#ff7418>…</color>
 string city = 4;
 string title = 5; // 服务端未下发
 string dog_name = 6;
-repeated Item rewards = 7;
+repeated bytes rewards = 7; // 扁平 Item 或分组，见上
 int64 field_8 = 8; // 实测 = city_id
 int64 field_9 = 9;
 int64 dog_id = 10;

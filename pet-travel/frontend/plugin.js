@@ -47,7 +47,7 @@ function renderDiaryContent(html) {
   const text = String(html || '');
   const withPlaceholders = text
     .replace(/<b>/gi, '\u0001').replace(/<\/b>/gi, '\u0002')
-    .replace(/<color=#[0-9a-fA-F]{6}>/gi, (m) => `\u0003${m.slice(7, -1)}\u0004`)
+    .replace(/<color=#[0-9a-fA-F]{6}>/gi, (m) => `\u0003${m.slice(8, -1)}\u0004`)
     .replace(/<\/color>/gi, '\u0005');
   const escaped = esc(withPlaceholders);
   return escaped
