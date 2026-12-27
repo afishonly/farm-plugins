@@ -1107,6 +1107,14 @@ describe('同游联动', () => {
 
     it('任意出发小号：比熊休息也不等，派歇够的其它狗，比熊歇够在家看护', async () => {
         assert.equal(resolveDepartDogName('any'), '任意犬');
+        // 宿主只放行 depart_dog=bichon/guard，any 标记可写 dog_pref 存住。
+        const marked = baseState({ guardDogId: '' });
+        marked.dogs = marked.dogs.filter((d) => d.name !== '护主犬');
+        const m = mockCompanionDeps(marked, NOW_15);
+        const summaryM = await runTravelAutomation(
+            { ...inviterAuto, travel_companion_depart_dog: '', travel_companion_dog_pref: 'any,柯基', travel_companion_seamless: false }, m.deps);
+        assert.equal(summaryM.trip, 1);
+        assert.equal(m.calls.find((c) => Array.isArray(c) && c[0] === 'place')[1].dogId, '90011');
         // 比熊休息中、看护位空着：柯基出发，看护先补空闲狗。
         const resting = baseState({ guardDogId: '' });
         resting.dogs = resting.dogs.filter((d) => d.name !== '护主犬')

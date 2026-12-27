@@ -90,7 +90,12 @@ function resolveDepartDogName(value) {
     return DEPART_DOG_ALIASES[raw.toLowerCase()] || raw;
 }
 function isAnyDepartDog(automation) {
-    return resolveDepartDogName(automation && automation.travel_companion_depart_dog) === ANY_DEPART_DOG;
+    if (!automation) return false;
+    if (resolveDepartDogName(automation.travel_companion_depart_dog) === ANY_DEPART_DOG) return true;
+    // 宿主 store 对 depart_dog 只放行 bichon/guard，any 会被清成空；
+    // dog_pref 是自由字符串，any 标记写在那里也能存住（免重启面板改宿主）。
+    const pref = String(automation.travel_companion_dog_pref || '');
+    return pref.split(/[,，、\s]+/).some((row) => ['any', 'free', '任意', '随意'].includes(row.trim().toLowerCase()));
 }
 const GUARD_LOCK_HOUR = 20;
 
@@ -1008,7 +1013,7 @@ async function runInviter(automation, deps, initialState, ctx) {
     let state = initialState;
     const targets = parseUidList(automation.travel_companion_target_uid);
     const departDogName = resolveDepartDogName(automation.travel_companion_depart_dog);
-    const anyDog = departDogName === ANY_DEPART_DOG;
+    const anyDog = isAnyDepartDog(automation);
     const hour = beijingHour(ctx.serverTimeSec());
     // 任意出发：歇够的非比熊/非护主犬按加点降序派，比熊留在家看护。
     const pickAnyDepartDog = (currentState) => rankTravelDogs(currentState && currentState.dogs)
