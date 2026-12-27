@@ -3,12 +3,12 @@
     {
       "id": "pet-travel",
       "name": "川蜀纪行·宠物旅行",
-      "version": "1.2.47",
-      "package": "packages/pet-travel-1.2.47.tar.gz",
-      "sha256": "010fd99a19fbd6091183003e26812e0e048e5bc08da8c249cf4c469cfadea229",
-      "size": 68222,
+      "version": "1.2.48",
+      "package": "packages/pet-travel-1.2.48.tar.gz",
+      "sha256": "7f7177f394e62ad63f48bd82124855c91c440410e98948249db7ecf43f07da17",
+      "size": 69175,
       "notes": "2026-12-11 17:00 至 2027-01-09 23:59",
-      "publishedAt": 1798375035984
+      "publishedAt": 1798383559885
     },
     {
       "id": "pet-travel-generic",
