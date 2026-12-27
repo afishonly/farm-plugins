@@ -104,7 +104,7 @@ describe('协议编解码（抓包实测值）', () => {
             varint(8), varint(kind),
             ...items.map(([id, count]) => field(2, field(1, item(id, count)))),
         ]);
-        const grouped = [group(5, [[1103, 259]]), group(1, [[70110003, 1]]), group(2, [[1700002, 1]]), group(7, [[1005, 20]])];
+        const grouped = [group(5, [[1103, 259]]), group(1, [[70110003, 1]]), group(2, [[1700002, 1]]), group(7, [[1005, 20], [730012, 1]])];
         const svc = fixtureService({
             client: {
                 getDiaries: async () => ({
@@ -118,7 +118,7 @@ describe('协议编解码（抓包实测值）', () => {
         const { diaries } = await svc.getTravelDiaries();
         assert.deepEqual(
             diaries[0].rewards.map((r) => [r.name, r.count]),
-            [['探险经验', 259], ['小铜锅', 1], ['变脸', 1], ['金豆豆', 20]],
+            [['探险经验', 259], ['小铜锅', 1], ['变脸', 1], ['金豆豆', 20], ['京彩亮相', 1]],
         );
         assert.deepEqual(
             diaries[1].rewards.map((r) => [r.name, r.count]),
@@ -133,6 +133,23 @@ describe('协议编解码（抓包实测值）', () => {
         const decoded = replyType.decode(bytes);
         assert.equal(decoded.diaries[0].rewards.length, 4);
         assert.ok(Buffer.from(decoded.diaries[0].rewards[0]).equals(grouped[0]));
+    });
+
+    it('日记颜色标签：<color=#ff7418> 与旧占位符形态都渲染成橙色 span，不漏 □#ff7418□', () => {
+        const fs = require('node:fs');
+        const src = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'plugin.js'), 'utf8');
+        const start = src.indexOf('function esc');
+        const end = src.indexOf('function mount');
+        const renderDiaryContent = new Function(`${src.slice(start, end)}; return renderDiaryContent;`)();
+        assert.equal(
+            renderDiaryContent('<b>我同<color=#ff7418>【属于4】</color>的柯基</b>'),
+            '<b>我同<span style="color:#ff7418">【属于4】</span>的柯基</b>',
+        );
+        assert.equal(
+            renderDiaryContent('想给\u0003#ff7418\u0004【属于4】\u0005的柯基'),
+            '想给<span style="color:#ff7418">【属于4】</span>的柯基',
+        );
+        assert.ok(!/[\u0001-\u0005]/.test(renderDiaryContent('<color = "#FF7418" >【属于4】</color>')));
     });
 
     it('TravelData 编解码往返：等级/行程/结算/信件字段一致', () => {

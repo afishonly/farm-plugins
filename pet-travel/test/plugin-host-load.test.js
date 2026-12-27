@@ -134,8 +134,8 @@ describe('插件宿主加载（真实 plugin-host.js）', { skip: !hostAvailable
             const item = items[0];
             assert.equal(item.slug, 'pet-travel');
             assert.equal(item.domain, 'farm');
-            assert.equal(item.frontend.entry, '/plugins/pet-travel/frontend/plugin.js');
-            assert.equal(item.frontend.css, '/plugins/pet-travel/frontend/plugin.css');
+            assert.equal(item.frontend.entry, `/plugins/pet-travel/frontend/plugin.js?v=${item.version}`);
+            assert.equal(item.frontend.css, `/plugins/pet-travel/frontend/plugin.css?v=${item.version}`);
             assert.equal(item.window.start, 1796954400);
             assert.equal(item.window.end, 1799510399);
             assert.ok(Array.isArray(item.automation));

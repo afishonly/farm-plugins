@@ -131,6 +131,7 @@ function createTravelService(deps = {}) {
     const dogById = new Map((catalog.dogs || []).map((d) => [str(d.dog_id), d]));
     const cityById = new Map((catalog.cities || []).map((c) => [str(c.city_id), c]));
     const cardById = new Map((catalog.cards || []).map((c) => [str(c.id), c]));
+    const collectionById = new Map((catalog.collections || []).map((c) => [str(c.id), c]));
     const levelRows = catalog.levels || [];
 
     function itemDto(item) {
@@ -138,7 +139,15 @@ function createTravelService(deps = {}) {
         return {
             id,
             count: num(item && item.count),
-            name: itemNames[id] || (id ? `未知物品 ${id}` : ''),
+            // item_names 没收录时回退到图鉴/藏品等目录名（如藏品 730012 京彩亮相），
+            // 避免日记奖励显示「未知物品 <id>」。
+            name: itemNames[id]
+                || (collectionById.get(id) || {}).name
+                || (cardById.get(id) || {}).name
+                || (foodById.get(id) || {}).name
+                || (dogById.get(id) || {}).name
+                || (cityById.get(id) || {}).name
+                || (id ? `未知物品 ${id}` : ''),
         };
     }
 

@@ -47,13 +47,17 @@ function renderDiaryContent(html) {
   const text = String(html || '');
   const withPlaceholders = text
     .replace(/<b>/gi, '\u0001').replace(/<\/b>/gi, '\u0002')
-    .replace(/<color=#[0-9a-fA-F]{6}>/gi, (m) => `\u0003${m.slice(8, -1)}\u0004`)
+    // 颜色标签容忍空格/引号；也认旧前端漏出的占位符形态 \u0003#ff7418\u0004。
+    .replace(/<color\s*=\s*"?#([0-9a-fA-F]{6})"?\s*>/gi, '\u0003$1\u0004')
+    .replace(/\u0003#?([0-9a-fA-F]{6})\u0004/g, '\u0003$1\u0004')
     .replace(/<\/color>/gi, '\u0005');
   const escaped = esc(withPlaceholders);
   return escaped
     .replace(/\u0001/g, '<b>').replace(/\u0002/g, '</b>')
     .replace(/\u0003([0-9a-fA-F]{6})\u0004/g, '<span style="color:#$1">')
-    .replace(/\u0005/g, '</span>');
+    .replace(/\u0005/g, '</span>')
+    // 任何残留占位符/孤立颜色码都不许漏到界面（显示成 □#ff7418□）。
+    .replace(/[\u0001-\u0005]/g, '');
 }
 
 function mount(el) {
@@ -268,7 +272,7 @@ function mount(el) {
     if ((state.letters || []).length) {
       html += '<div class="pt-section"><h3>宠物来信</h3><div class="pt-list">';
       for (const letter of state.letters) {
-        html += `<div class="pt-item"><div><b>${esc(letter.dogName || letter.dogId)}</b><span class="pt-muted"> ${fmtTime(letter.createdAt)}</span><div>${esc(letter.content || '')}</div><div class="pt-muted">奖励：${(letter.rewards || []).map((r) => `${esc(r.name || r.id)}×${r.count}`).join('、') || '—'}</div></div><div class="pt-item-state">${Number(letter.state) === 1 ? '待领取' : '已领取'}</div></div>`;
+        html += `<div class="pt-item"><div><b>${esc(letter.dogName || letter.dogId)}</b><span class="pt-muted"> ${fmtTime(letter.createdAt)}</span><div>${renderDiaryContent(letter.content || '')}</div><div class="pt-muted">奖励：${(letter.rewards || []).map((r) => `${esc(r.name || r.id)}×${r.count}`).join('、') || '—'}</div></div><div class="pt-item-state">${Number(letter.state) === 1 ? '待领取' : '已领取'}</div></div>`;
       }
       html += '</div></div>';
     }

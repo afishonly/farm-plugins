@@ -74,13 +74,13 @@
   "domain": "farm",
   "enabled": true,
   "frontend": {
-    "css": "frontend/plugin.css",
-    "entry": "frontend/plugin.js"
+    "css": "frontend/plugin.css?v=1.3.4",
+    "entry": "frontend/plugin.js?v=1.3.4"
   },
   "groupId": 2026122500,
   "id": "pet-travel-generic",
   "name": "川蜀纪行·宠物旅行（通用版）",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "window": {
     "end": 1799510399,
     "start": 1796954400
