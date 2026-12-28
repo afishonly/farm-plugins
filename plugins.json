@@ -5,40 +5,70 @@
       "name": "川蜀纪行·宠物旅行",
       "version": "1.2.49",
       "package": "packages/pet-travel-1.2.49.tar.gz",
-      "sha256": "52973d385a59c8aa0ca08c9abad7122bf109ea8a55e004e7e4208b697caa4aac",
-      "size": 69332,
+      "sha256": "2c9c5753917082f3ba0dbcd37936acde3bc1e96924ac6f9650654054590395ab",
+      "size": 69337,
       "notes": "2026-12-11 17:00 至 2027-01-09 23:59",
-      "publishedAt": 1798383697867
+      "publishedAt": 1798438083301
     },
     {
       "id": "pet-travel-generic",
       "name": "川蜀纪行·宠物旅行（通用版）",
       "version": "1.3.4",
       "package": "packages/pet-travel-generic-1.3.4.tar.gz",
-      "sha256": "588143c7d9e58e7c618d73848aafb73e5fa25d03b2a2f88d2d21d46661e5e578",
-      "size": 55030,
+      "sha256": "fbc4bb4ac3634fdb50d5366e451b433ecd56fcca01ebe03e38b6ed3582e40f43",
+      "size": 55031,
       "notes": "2026-12-11 17:00 至 2027-01-09 23:59",
-      "publishedAt": 1798375036026
+      "publishedAt": 1798438083320
     },
     {
       "id": "solar-calendar",
       "name": "节令日历",
       "version": "1.0.3",
       "package": "packages/solar-calendar-1.0.3.tar.gz",
-      "sha256": "1e999d82294a5678dc40491a58b8acea3e4b025d25c70cffa96389aecb7e141f",
-      "size": 1150056,
+      "sha256": "d3ce33947fb8d862dc89f46409c74d7d32489ae2f00453c4c28a6b5e01efe039",
+      "size": 1148281,
       "notes": "按各节令开放时间领取",
-      "publishedAt": 1797236674151
+      "publishedAt": 1798438083401
     },
     {
       "id": "qiongniang",
       "name": "琼酿换万金",
       "version": "1.1.6",
       "package": "packages/qiongniang-1.1.6.tar.gz",
-      "sha256": "1bc3e74f697f88243a447c2d6b6e3fe1152ef4ba9979b398ac3bbf60900718d2",
-      "size": 12286,
+      "sha256": "3fb88b3715783abf9635d969d332ef6519aaecd115b48d9bc5f67fa898f5e219",
+      "size": 12284,
       "notes": "2026-12-18 14:00 至 2026-12-25 24:00",
-      "publishedAt": 1797659438379
+      "publishedAt": 1798438083415
+    },
+    {
+      "id": "kaiye-daji",
+      "name": "开业大吉",
+      "version": "1.0.0",
+      "package": "packages/kaiye-daji-1.0.0.tar.gz",
+      "sha256": "54d8fac657808b0e3f0fb42d5f41aa690819f5dfc3e62a6e0454456e7bcfad6d",
+      "size": 6290,
+      "notes": "餐厅开业后14天（任务送套装）",
+      "publishedAt": 1798438083431
+    },
+    {
+      "id": "baodan-jihua",
+      "name": "爆单计划",
+      "version": "1.0.0",
+      "package": "packages/baodan-jihua-1.0.0.tar.gz",
+      "sha256": "613ed07ce214152cb17d9eb59b63eba05f047db756d7f43b50a50683d9383833",
+      "size": 6446,
+      "notes": "2026-12-28 至 2027-01-11（免费档自动领，进阶不买）",
+      "publishedAt": 1798438083443
+    },
+    {
+      "id": "canting-xiangju",
+      "name": "餐厅相聚",
+      "version": "1.0.0",
+      "package": "packages/canting-xiangju-1.0.0.tar.gz",
+      "sha256": "338c4ed641853c34c0e4e672370e39e6abafd9f6b9a7ca859f8db790321f67dd",
+      "size": 5747,
+      "notes": "2026-12-28 至 2027-01-04（邀新只展示，不自动邀请）",
+      "publishedAt": 1798438083455
     }
   ]
 }

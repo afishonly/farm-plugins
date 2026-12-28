@@ -18,7 +18,7 @@ const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const PACKAGES_DIR = path.join(ROOT, 'packages');
-const PLUGINS = ['pet-travel', 'pet-travel-generic', 'solar-calendar', 'qiongniang'];
+const PLUGINS = ['pet-travel', 'pet-travel-generic', 'solar-calendar', 'qiongniang', 'kaiye-daji', 'baodan-jihua', 'canting-xiangju'];
 const RUNTIME_FILES = [
     'plugin.json',
     'index.js',
