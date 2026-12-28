@@ -18,7 +18,7 @@ function mount(el) {
     if (!state) return '<p>加载中…</p>';
     if (!state.available) return '<p>活动未开启或账号未创建餐厅</p>';
     return `<p>积分 ${state.score} · 可领任务 ${state.claimableTasks} · 可领里程碑 ${state.claimableMilestones}</p>
-      <ul>${(state.tasks||[]).map(t=>`<li>${esc(t.desc)} <span>${t.progress}/${t.target}${t.status===3?' · 已领取':t.status===2?' · 可领取':''} · ${esc(t.reward)}</span></li>`).join('')}</ul>
+      <ul>${(state.tasks||[]).map(t=>`<li>${esc(t.desc)} <span>${t.progress}/${t.target}${t.status===3?' · 已领取':t.status===2?' · 可领取':t.status===4?' · 未解锁':''} · ${esc(t.reward)}</span></li>`).join('')}</ul>
       <p>套装里程碑：${(state.milestones||[]).map(m=>`${m.threshold}分${m.status===3?'已领':m.status===2?'可领':''}`).join(' / ')}</p>`;
   }
   function render() {

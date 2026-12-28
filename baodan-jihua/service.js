@@ -1,17 +1,21 @@
 /**
  * 爆单计划活动插件 - 协议客户端 + 服务 + 自动化（worker 侧）。
- * 2026-12-28 HAR 实证：ActivityService.List{scene:3} 回包含本活动
- * （组 2026123000 / 子活动 2026123001，body 字段 122）。
- * 轨道1=免费、轨道2=进阶付费（绝不购买/领取付费轨）；档位 status
- * 1 未达成、2 可领取、3 已领取。cmd101/field202{{1:{{1:1,2:3}}}} 领每日
- * 任务积分（HAR 实证积分 0→600），cmd76/field200{id:0} 一键领免费档。
+ * ActivityService.List{game_scene_id:3} 回包含本活动（组 2026123000 /
+ * 子活动 2026123001，body 字段 growth_fund=122）。字段名与判定对照木月
+ * origin/main restaurant/model.ts mapBattlePassActivity / mapGrowthTier
+ * 与 actions.ts claimBattlePassAll：cmd76 growth_fund_claim{tier_id}
+ * 逐档领。只领免费档：freeCanClaim 要求 canClaim（claimable，或
+ * state=2 且 reached；reached 含木月的 state=2 且 free/paid 均未领
+ * 回退判定）且 free_reward 非空、free_claimed 为假——免费已领、只剩
+ * 进阶可领的档绝不发领取；绝不发 cmd75 解锁进阶（不买付费）。
+ * cmd101 每日任务积分保留（HAR 实证 field202{inner{id:1,count:3}}）。
  */
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
 const GROUP_ID = 2026123000;
 const CHILD_ID = 2026123001;
-const BODY_FIELD = 'battle_pass';
+const BODY_FIELD = 'growth_fund';
 const WINDOW_START = 1798387200;
 const WINDOW_END = 1799596799;
 const CHECK_INTERVAL_MS = 10 * 60 * 1000;
@@ -39,6 +43,7 @@ function defaultSendMsg() {
     return null;
 }
 function itemText(item) { return item && item.id ? `${item.id}×${item.count || 1}` : ''; }
+function itemsText(items) { return (Array.isArray(items) ? items : [items]).map(itemText).filter(Boolean).join('、'); }
 
 function createClient(options = {}) {
     const root = loadRoot(options.protoDir || path.join(__dirname, 'proto'));
@@ -53,41 +58,80 @@ function createClient(options = {}) {
         return toPlain(lookup(replyName).decode(replyBody));
     }
     return {
-        list: () => call('List', 'gamepb.activitypb.ListRequest', { scene: 3 }, 'gamepb.activitypb.ListReply'),
-        operate: (cmd, params) => call('Operate', 'gamepb.activitypb.OperateRequest',
-            { id: CHILD_ID, cmd, ...params }, 'gamepb.activitypb.OperateReply'),
+        list: () => call('List', 'gamepb.activitypb.ActivityListRequest', { game_scene_id: 3 }, 'gamepb.activitypb.ActivityListReply'),
+        operate: (operateType, params) => call('Operate', 'gamepb.activitypb.RestaurantActivityOperateRequest',
+            { activity_id: CHILD_ID, operate_type: operateType, ...params }, 'gamepb.activitypb.ActivityOperateReply'),
     };
 }
 
+function activityIdOf(node) { return num(node && node.activity && node.activity.activity_id); }
 function findChild(reply) {
-    for (const group of (reply && reply.groups) || []) {
-        if (num(group.info && group.info.id) !== GROUP_ID) continue;
-        for (const child of group.children || []) {
-            if (num(child.info && child.info.id) === CHILD_ID) return child;
+    let groupFallback = null;
+    const walk = (nodes) => {
+        for (const node of nodes || []) {
+            if (!node) continue;
+            if (activityIdOf(node) === CHILD_ID) return node;
+            if (activityIdOf(node) === GROUP_ID && !groupFallback) {
+                groupFallback = (node.children || [])[0] || null;
+            }
+            const hit = walk(node.children);
+            if (hit) return hit;
         }
-        return group.children && group.children[0] || null;
-    }
-    return null;
+        return null;
+    };
+    return walk(reply && reply.activities) || groupFallback;
+}
+function childFromOperateReply(reply) {
+    if (!reply || !reply.data) return null;
+    if (activityIdOf(reply.data) === CHILD_ID) return reply.data;
+    return findChild({ activities: [reply.data] });
 }
 function bodyOf(node) { return (node && node[BODY_FIELD]) || null; }
 
+function mapTier(t) {
+    const state = num(t.state);
+    const freeClaimed = !!t.free_claimed;
+    const paidClaimed = !!t.paid_claimed;
+    const reached = !!t.reached || (state === 2 && !freeClaimed && !paidClaimed);
+    const canClaim = !!t.claimable || (state === 2 && reached);
+    const freeReward = itemsText(t.free_reward);
+    const conditions = (t.conditions || []).map(c => ({
+        type: c.type || '', current: num(c.current_value),
+        target: num(c.target_value), reached: !!c.reached,
+    }));
+    return {
+        id: num(t.tier_id), tierId: num(t.tier_id), groupId: num(t.group_id),
+        state, status: state, reached, claimable: !!t.claimable, canClaim,
+        freeClaimed, paidClaimed,
+        freeReward, paidReward: itemsText(t.reward), reward: freeReward,
+        // 只领免费档的最终判定（见文件头）：免费已领的档即使进阶可领也不领。
+        freeCanClaim: canClaim && !freeClaimed && !!(t.free_reward || []).length,
+        threshold: conditions.length ? conditions[0].target : 0,
+        conditions,
+    };
+}
 
 function project(child) {
     const body = bodyOf(child) || {};
-    const tracks = (body.tracks || []).map(track => ({
-        id: num(track.id),
-        tiers: (track.tiers || []).map(t => ({
-            id: num(t.id), threshold: num(t.condition && t.condition.threshold),
-            status: num(t.status), reward: itemText(t.reward),
-        })),
+    const groups = (body.groups || []).map(g => ({
+        groupId: num(g.group_id), unlocked: !!g.unlocked, level: num(g.level),
+        hasClaimable: !!g.has_claimable_reward,
     }));
-    const free = tracks.find(t => t.id === 1) || { tiers: [] };
+    // 木月口径：顶层 tiers 非空用顶层，否则摊平 groups[].tiers。
+    const rawTiers = (body.tiers || []).length
+        ? body.tiers
+        : (body.groups || []).flatMap(g => g.tiers || []);
+    const tiers = rawTiers.map(mapTier)
+        .sort((a, b) => a.groupId - b.groupId || a.tierId - b.tierId);
+    const claimableTierIds = Array.from(new Set(
+        tiers.filter(t => t.freeCanClaim).map(t => t.tierId)));
     return {
         available: true, name: '爆单计划', groupId: GROUP_ID, childId: CHILD_ID,
-        points: num(body.points), level: num(body.level), tracks,
-        dailyTaskCount: (body.daily_tasks || []).length,
-        claimableFree: free.tiers.filter(t => t.status === 2).length,
-        endTime: num(child.info && child.info.end_time),
+        points: num(body.score), score: num(body.score), level: num(body.level),
+        unlocked: !!body.unlocked, passType: num(body.pass_type),
+        scoreItemId: num(body.score_item_id), groups, tiers, claimableTierIds,
+        claimableFree: claimableTierIds.length,
+        endTime: num(child.activity && child.activity.end_time),
     };
 }
 
@@ -107,23 +151,42 @@ function createService(options = {}) {
         let state = await getState();
         if (!state.available) return { actions };
         // 每日任务积分：HAR 实证 cmd101 后积分与可领档位更新；无可领时
-        // 服务端可能报错，失败不阻断免费档领取。
+        // 服务端可能报错，失败不阻断免费档领取。成功但回包无 data 时
+        // 重新 List，避免新达成的免费档等到下一轮。
         try {
             const reply = await client.operate(101, { pass_daily_claim: { inner: { id: 1, count: 3 } } });
-            const child = reply.node && num(reply.node.info && reply.node.info.id) === CHILD_ID ? reply.node : null;
+            const child = childFromOperateReply(reply);
             if (child) {
                 const next = project(child);
                 if (next.points > state.points) actions.push(`爆单计划领取每日任务积分 ${state.points}→${next.points}`);
                 state = next;
+            } else {
+                const fresh = await getState();
+                if (fresh.available) {
+                    if (fresh.points > state.points) actions.push(`爆单计划领取每日任务积分 ${state.points}→${fresh.points}`);
+                    state = fresh;
+                }
             }
         } catch (e) { log(`爆单计划每日积分领取未执行：${e.message || e}`); }
-        if (state.claimableFree > 0) {
-            const reply = await client.operate(76, { pass_claim: { id: 0 } });
-            const rewards = ((reply.pass_claim_result || {}).rewards || []).map(itemText).filter(Boolean);
-            actions.push(`爆单计划领取免费档奖励${rewards.length ? ' ' + rewards.join('、') : ''}`);
-            const child = reply.node && num(reply.node.info && reply.node.info.id) === CHILD_ID ? reply.node : null;
-            if (child) state = project(child);
+        // 逐档领免费档（对照木月 claimBattlePassAll，判定收紧为
+        // freeCanClaim）；单档失败不阻断其余，全部失败且无其它动作才抛错。
+        let claimed = 0;
+        let lastError = null;
+        let lastChild = null;
+        for (const tierId of state.claimableTierIds) {
+            try {
+                const reply = await client.operate(76, { growth_fund_claim: { tier_id: tierId } });
+                const rewards = itemsText((reply.growth_fund_claim || {}).awards);
+                actions.push(`爆单计划领取免费档 ${tierId} 级奖励${rewards ? ' ' + rewards : ''}`);
+                claimed += 1;
+                lastChild = childFromOperateReply(reply) || lastChild;
+            } catch (e) {
+                lastError = e;
+                log(`爆单计划免费档 ${tierId} 级领取失败：${e.message || e}`);
+            }
         }
+        if (!claimed && !actions.length && lastError) throw lastError;
+        if (lastChild) state = project(lastChild);
         if (actions.length) log(actions.join('；'));
         return { actions, state };
     }

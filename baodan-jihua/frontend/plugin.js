@@ -17,9 +17,9 @@ function mount(el) {
   function rows() {
     if (!state) return '<p>加载中…</p>';
     if (!state.available) return '<p>活动未开启或账号未创建餐厅</p>';
-    const free=(state.tracks||[]).find(t=>t.id===1)||{tiers:[]};
-    return `<p>积分 ${state.points} · 计划等级 ${state.level} · 免费档可领 ${state.claimableFree}（进阶付费不买）</p>
-      <ul>${free.tiers.slice(0,15).map(t=>`<li>${t.id}级（${t.threshold}积分）<span>${esc(t.reward)}${t.status===3?' · 已领取':t.status===2?' · 可领取':''}</span></li>`).join('')}</ul>`;
+    const tiers=state.tiers||[];
+    return `<p>积分 ${state.points} · 计划等级 ${state.level} · 免费档可领 ${state.claimableFree}（进阶付费不买${state.unlocked?'，已解锁进阶':''}）</p>
+      <ul>${tiers.slice(0,15).map(t=>`<li>${t.tierId}级（${t.threshold}积分）<span>免费 ${esc(t.freeReward)}${t.freeClaimed?' · 已领取':t.freeCanClaim?' · 可领取':''}</span></li>`).join('')}</ul>`;
   }
   function render() {
     if (disposed) return;

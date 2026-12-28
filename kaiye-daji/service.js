@@ -1,17 +1,19 @@
 /**
  * 开业大吉活动插件 - 协议客户端 + 服务 + 自动化（worker 侧）。
- * 2026-12-28 HAR 实证：ActivityService.List{scene:3} 回包含本活动
- * （组 2026122800 / 子活动 2026122801，body 字段 124）。
- * 任务 status：1 未达成、2 可领取、3 已领取；领取 Operate cmd82 参数
- * field182{task_id:0} 每次领一个可领任务（HAR 两次实证），里程碑
- * cmd83/field183{tier_id}（牧歌同构、status=2 才发）。
+ * ActivityService.List{game_scene_id:3} 回包含本活动（组 2026122800 /
+ * 子活动 2026122801，body 字段 task=124）。字段名与逐档领取对照木月
+ * origin/main restaurant/actions.ts claimOpeningAll 与 model.ts
+ * mapOpeningActivity：任务 status 2 可领 / 3 已领 / 4 未解锁，里程碑
+ * status 2 可领 / 3 已领 / 1 未达成；cmd82 task_claim{task_id} 逐个任务
+ * 领、cmd83 task_tier_claim{tier_id} 逐档里程碑领。任务领完后 tier_points
+ * 变化可能新解锁里程碑，故领里程碑前用回包 data 或重新 List 刷新判定。
  */
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
 const GROUP_ID = 2026122800;
 const CHILD_ID = 2026122801;
-const BODY_FIELD = 'handbook';
+const BODY_FIELD = 'task';
 const WINDOW_START = 1798423200;
 const WINDOW_END = 4102329599;
 const CHECK_INTERVAL_MS = 10 * 60 * 1000;
@@ -39,6 +41,7 @@ function defaultSendMsg() {
     return null;
 }
 function itemText(item) { return item && item.id ? `${item.id}×${item.count || 1}` : ''; }
+function itemsText(items) { return (Array.isArray(items) ? items : [items]).map(itemText).filter(Boolean).join('、'); }
 
 function createClient(options = {}) {
     const root = loadRoot(options.protoDir || path.join(__dirname, 'proto'));
@@ -53,40 +56,61 @@ function createClient(options = {}) {
         return toPlain(lookup(replyName).decode(replyBody));
     }
     return {
-        list: () => call('List', 'gamepb.activitypb.ListRequest', { scene: 3 }, 'gamepb.activitypb.ListReply'),
-        operate: (cmd, params) => call('Operate', 'gamepb.activitypb.OperateRequest',
-            { id: CHILD_ID, cmd, ...params }, 'gamepb.activitypb.OperateReply'),
+        list: () => call('List', 'gamepb.activitypb.ActivityListRequest', { game_scene_id: 3 }, 'gamepb.activitypb.ActivityListReply'),
+        operate: (operateType, params) => call('Operate', 'gamepb.activitypb.RestaurantActivityOperateRequest',
+            { activity_id: CHILD_ID, operate_type: operateType, ...params }, 'gamepb.activitypb.ActivityOperateReply'),
     };
 }
 
+function activityIdOf(node) { return num(node && node.activity && node.activity.activity_id); }
 function findChild(reply) {
-    for (const group of (reply && reply.groups) || []) {
-        if (num(group.info && group.info.id) !== GROUP_ID) continue;
-        for (const child of group.children || []) {
-            if (num(child.info && child.info.id) === CHILD_ID) return child;
+    let groupFallback = null;
+    const walk = (nodes) => {
+        for (const node of nodes || []) {
+            if (!node) continue;
+            if (activityIdOf(node) === CHILD_ID) return node;
+            if (activityIdOf(node) === GROUP_ID && !groupFallback) {
+                groupFallback = (node.children || [])[0] || null;
+            }
+            const hit = walk(node.children);
+            if (hit) return hit;
         }
-        return group.children && group.children[0] || null;
-    }
-    return null;
+        return null;
+    };
+    return walk(reply && reply.activities) || groupFallback;
+}
+function childFromOperateReply(reply) {
+    if (!reply || !reply.data) return null;
+    if (activityIdOf(reply.data) === CHILD_ID) return reply.data;
+    return findChild({ activities: [reply.data] });
 }
 function bodyOf(node) { return (node && node[BODY_FIELD]) || null; }
 
-
 function project(child) {
     const body = bodyOf(child) || {};
-    const tasks = (body.tasks || []).map(t => ({
-        id: num(t.id), desc: t.desc || '', progress: num(t.progress), target: num(t.target),
-        status: num(t.status), chapter: num(t.chapter), reward: itemText(t.reward),
-    }));
-    const milestones = (body.milestones || []).map(m => ({
-        id: num(m.id), threshold: num(m.threshold), status: num(m.status), reward: itemText(m.reward),
-    }));
+    const tasks = (body.tasks || []).map(t => {
+        const status = num(t.status);
+        return {
+            id: num(t.task_id), taskId: num(t.task_id), desc: t.desc || '',
+            progress: num(t.progress), target: num(t.target), status,
+            unlockDay: num(t.unlock_day), reward: itemsText(t.reward),
+            canClaim: status === 2, claimed: status === 3, locked: status === 4,
+        };
+    }).sort((a, b) => a.unlockDay - b.unlockDay || a.taskId - b.taskId);
+    const milestones = (body.tiers || []).map(t => {
+        const status = num(t.status);
+        return {
+            id: num(t.tier_id), tierId: num(t.tier_id), threshold: num(t.threshold),
+            status, reward: itemsText(t.reward),
+            canClaim: status === 2, claimed: status === 3, locked: status === 1,
+        };
+    }).sort((a, b) => a.threshold - b.threshold || a.tierId - b.tierId);
     return {
         available: true, name: '开业大吉', groupId: GROUP_ID, childId: CHILD_ID,
-        score: num(body.score), tasks, milestones,
-        claimableTasks: tasks.filter(t => t.status === 2).length,
-        claimableMilestones: milestones.filter(m => m.status === 2).length,
-        endTime: num(child.info && child.info.end_time),
+        score: num(body.tier_points), tierPoints: num(body.tier_points), tasks, milestones,
+        claimableTasks: tasks.filter(t => t.canClaim).length,
+        claimableMilestones: milestones.filter(m => m.canClaim).length,
+        endTime: num(child.activity && child.activity.end_time),
     };
 }
 
@@ -105,19 +129,43 @@ function createService(options = {}) {
         if (automation && automation.kaiye_daji_auto_claim === false) return { actions };
         let state = await getState();
         if (!state.available) return { actions };
-        for (let i = 0; i < 30 && state.claimableTasks > 0; i += 1) {
-            const reply = await client.operate(82, { task_claim: { id: 0 } });
-            const rewards = ((reply.task_claim_result || {}).rewards || []).map(itemText).filter(Boolean);
-            actions.push(`开业大吉领取任务奖励${rewards.length ? ' ' + rewards.join('、') : ''}`);
-            const child = reply.node && num(reply.node.info && reply.node.info.id) === CHILD_ID ? reply.node : findChild(await client.list());
-            if (!child) break;
-            state = project(child);
+        let claimed = 0;
+        let lastError = null;
+        let lastChild = null;
+        // 逐个任务领（对照木月 claimOpeningAll：单项失败不阻断其余，
+        // 全部失败才抛错）。
+        for (const task of state.tasks.filter(t => t.canClaim)) {
+            try {
+                const reply = await client.operate(82, { task_claim: { task_id: task.taskId } });
+                const rewards = itemsText((reply.task_claim || {}).awards);
+                actions.push(`开业大吉领取任务奖励${task.desc ? `「${task.desc}」` : ''}${rewards ? ' ' + rewards : ''}`);
+                claimed += 1;
+                lastChild = childFromOperateReply(reply) || lastChild;
+            } catch (e) {
+                lastError = e;
+                log(`开业大吉任务 ${task.taskId} 领取失败：${e.message || e}`);
+            }
         }
-        for (const m of state.milestones || []) {
-            if (m.status !== 2) continue;
-            await client.operate(83, { tier_claim: { id: m.id } });
-            actions.push(`开业大吉领取套装里程碑 ${m.threshold} 分档 ${m.reward}`);
+        // 任务奖励含 tier_points，里程碑可领状态可能刚变化：优先用回包
+        // data 刷新，没有才重新 List。
+        if (lastChild) state = project(lastChild);
+        else if (claimed > 0) {
+            try { const fresh = await getState(); if (fresh.available) state = fresh; } catch {}
         }
+        for (const m of state.milestones.filter(x => x.canClaim)) {
+            try {
+                const reply = await client.operate(83, { task_tier_claim: { tier_id: m.tierId } });
+                const rewards = itemsText((reply.task_tier_claim || {}).awards);
+                actions.push(`开业大吉领取套装里程碑 ${m.threshold} 分档${rewards || m.reward ? ' ' + (rewards || m.reward) : ''}`);
+                claimed += 1;
+                lastChild = childFromOperateReply(reply) || lastChild;
+            } catch (e) {
+                lastError = e;
+                log(`开业大吉里程碑 ${m.tierId} 领取失败：${e.message || e}`);
+            }
+        }
+        if (!claimed && lastError) throw lastError;
+        if (lastChild) state = project(lastChild);
         if (actions.length) log(actions.join('；'));
         return { actions, state };
     }

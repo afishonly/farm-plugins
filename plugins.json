@@ -43,22 +43,22 @@
     {
       "id": "kaiye-daji",
       "name": "开业大吉",
-      "version": "1.0.0",
-      "package": "packages/kaiye-daji-1.0.0.tar.gz",
-      "sha256": "54d8fac657808b0e3f0fb42d5f41aa690819f5dfc3e62a6e0454456e7bcfad6d",
-      "size": 6290,
+      "version": "1.0.1",
+      "package": "packages/kaiye-daji-1.0.1.tar.gz",
+      "sha256": "707bbfa7f1fe442946986b923e86199db9b152b3001fd40b3b0cd8fa03a7d2ef",
+      "size": 7396,
       "notes": "餐厅开业后14天（任务送套装）",
-      "publishedAt": 1798438083431
+      "publishedAt": 1798460881451
     },
     {
       "id": "baodan-jihua",
       "name": "爆单计划",
-      "version": "1.0.0",
-      "package": "packages/baodan-jihua-1.0.0.tar.gz",
-      "sha256": "613ed07ce214152cb17d9eb59b63eba05f047db756d7f43b50a50683d9383833",
-      "size": 6446,
+      "version": "1.0.1",
+      "package": "packages/baodan-jihua-1.0.1.tar.gz",
+      "sha256": "493ff0e3b5eb26776a8143d0c5076d140e6fdfdbd24c1d8dd10ccc7710f6f8cb",
+      "size": 7941,
       "notes": "2026-12-28 至 2027-01-11（免费档自动领，进阶不买）",
-      "publishedAt": 1798438083443
+      "publishedAt": 1798460881461
     },
     {
       "id": "canting-xiangju",

@@ -1,44 +1,78 @@
 syntax = "proto3";
 package gamepb.activitypb;
-// 餐厅活动插件协议（2026-12-28 HAR 实证，见宿主协议记录）。
-// List 请求 field_1=场景（餐厅=3）；回包 groups[].children[].body 字段号
-// 随活动类型：开业大吉 type30=124、爆单计划 type23=122、餐厅相聚 type34=131。
-message Item { int64 id = 1; int64 count = 2; int64 uid = 6; int64 field_7 = 7; }
-message ListRequest { int64 scene = 1; }
-message ActivityInfo {
-  int64 id = 1; int64 group_id = 2; int64 type = 3; string name = 4;
-  bytes config = 5; int64 start_time = 6; int64 end_time = 7; int64 field_8 = 8;
+// 餐厅活动插件协议。字段名按木月 origin/main 官方名（core/src/proto/
+// activitypb.proto + milk-tea.proto，2026-12-28 对照）：
+// List{game_scene_id=3} 回包 activities[].children[]，body 字段号随活动
+// 类型：开业大吉 type30 task=124、爆单计划 type23 growth_fund=122、
+// 餐厅相聚 type34 invite=131（131 为本仓 HAR 命名，木月未收录）。
+// Operate: cmd82 task_claim{task_id} / cmd83 task_tier_claim{tier_id} /
+// cmd76 growth_fund_claim{tier_id} 均逐档领取；cmd101 每日积分
+// field202 为本仓 HAR 实证结构，木月未收录，保留原样。
+message Item { int64 id = 1; int64 count = 2; int64 expire_time = 3; int64 uid = 6; bool is_new = 7; repeated int64 mutant_types = 8; }
+message ActivityListRequest { int32 game_scene_id = 1; }
+message ActivityContent {
+  int64 activity_id = 1; int64 group_id = 2; int64 type = 3; string name = 4;
+  bytes extra = 5; int64 begin_time = 6; int64 end_time = 7; int64 sort_order = 8;
   int64 field_20 = 20; int64 field_21 = 21; int64 field_22 = 22; int64 field_23 = 23;
-  int64 field_24 = 24; bytes field_25 = 25;
+  int64 settle_start_time = 24;
 }
-message HandbookTask { int32 id = 1; int32 progress = 2; int32 target = 3; int32 status = 4; Item reward = 5; string desc = 6; int32 chapter = 7; }
-message HandbookMilestone { int32 id = 1; int64 threshold = 2; Item reward = 3; int32 status = 4; }
-message HandbookBody { repeated HandbookTask tasks = 1; int32 score = 2; repeated HandbookMilestone milestones = 3; }
-message PassCondition { string name = 1; int64 field_2 = 2; int64 threshold = 3; int64 field_4 = 4; }
-message PassTier { int32 id = 1; PassCondition condition = 2; Item reward = 3; int32 status = 4; int64 field_8 = 8; int64 field_9 = 9; int64 field_10 = 10; }
-message PassTrack { int32 id = 1; int32 field_2 = 2; repeated PassTier tiers = 3; int32 field_4 = 4; int32 field_5 = 5; }
-message PassDailyTask { int32 id = 1; bytes field_2 = 2; bytes field_3 = 3; int64 field_4 = 4; int64 field_5 = 5; }
-message BattlePassBody {
-  int64 points = 4; int32 level = 6; int64 field_7 = 7; int64 item_id = 8; bytes field_9 = 9;
-  repeated PassTrack tracks = 10; repeated PassDailyTask daily_tasks = 11; bytes field_13 = 13;
+message TaskInfo {
+  int64 task_id = 1; int64 progress = 2; int64 target = 3; int32 status = 4;
+  repeated Item reward = 5; string desc = 6; int64 unlock_day = 7;
+}
+message TaskTierInfo { int64 tier_id = 1; int64 threshold = 2; repeated Item reward = 3; int32 status = 4; }
+message ActivityBodyTask { repeated TaskInfo tasks = 1; int64 tier_points = 2; repeated TaskTierInfo tiers = 3; }
+message GrowthFundConditionView { string type = 1; int64 current_value = 2; int64 target_value = 3; bool reached = 4; }
+message GrowthFundTierView {
+  int32 tier_id = 1; repeated GrowthFundConditionView conditions = 2;
+  repeated Item reward = 3; int32 state = 4;
+  repeated Item free_reward = 5; bool free_claimed = 6; bool paid_claimed = 7;
+  int32 group_id = 8; bool reached = 9; bool claimable = 10;
+}
+message GrowthFundGroupView {
+  int32 group_id = 1; bool unlocked = 2; repeated GrowthFundTierView tiers = 3;
+  int32 level = 4; bool has_claimable_reward = 5;
+}
+message GrowthFundGroupOfferView { int32 offer_id = 1; bool available = 5; }
+message ActivityBodyGrowthFund {
+  bool unlocked = 1; repeated Item unlock_cost = 2;
+  repeated GrowthFundTierView tiers = 3; int64 score = 4; int32 level = 5;
+  int32 pass_type = 6; int64 exp_per_diamond = 7; int64 score_item_id = 8;
+  map<int32, int32> anim_played_tiers = 9;
+  repeated GrowthFundGroupView groups = 10;
+  repeated GrowthFundGroupOfferView offers = 11;
 }
 message InviteTier { int32 id = 1; int64 threshold = 2; Item reward = 3; bytes field_6 = 6; }
 message InviteMilestone { int32 id = 1; bytes field_2 = 2; Item reward = 3; int64 field_4 = 4; int64 duration = 5; }
 message InviteBody { bytes field_1 = 1; repeated InviteTier tiers = 2; repeated InviteMilestone milestones = 3; }
-message ActivityNode {
-  ActivityInfo info = 1; repeated ActivityNode children = 2;
-  BattlePassBody battle_pass = 122; HandbookBody handbook = 124; InviteBody invite = 131;
+message ActivityData {
+  ActivityContent activity = 1; repeated ActivityData children = 2;
+  ActivityBodyGrowthFund growth_fund = 122; ActivityBodyTask task = 124;
+  InviteBody invite = 131;
 }
-message ListReply { repeated ActivityNode groups = 1; }
-message ClaimParams { int32 id = 1; int64 count = 2; }
-message PassDailyClaimParams { ClaimParams inner = 1; }
-message OperateRequest {
-  int64 id = 1; int64 cmd = 2;
-  ClaimParams task_claim = 182; ClaimParams tier_claim = 183;
-  ClaimParams pass_claim = 200; PassDailyClaimParams pass_daily_claim = 202;
+message ActivityWindow { int64 id = 1; string name = 2; int64 begin_time = 3; int64 end_time = 4; }
+message ActivityListReply { repeated ActivityData activities = 1; repeated ActivityWindow activity_windows = 2; }
+message TaskClaimReq { int64 task_id = 1; }
+message TaskClaimRsp { repeated int64 claimed_task_ids = 1 [packed = true]; repeated Item awards = 2; }
+message TaskTierClaimReq { int64 tier_id = 1; }
+message TaskTierClaimRsp { repeated int64 claimed_tier_ids = 1 [packed = true]; repeated Item awards = 2; }
+message GrowthFundClaimReq { int32 tier_id = 1; }
+message GrowthFundClaimedTier { int32 group_id = 1; int32 tier_id = 2; }
+message ClaimGrowthFundRsp {
+  repeated int32 claimed_tier_ids = 1; repeated Item awards = 2;
+  repeated GrowthFundClaimedTier claimed_tiers = 3;
 }
-message ClaimResult { bytes field_1 = 1; repeated Item rewards = 2; repeated ClaimParams claimed = 3; }
-message OperateReply {
-  int64 id = 1; int64 cmd = 2; ActivityNode node = 3;
-  ClaimResult pass_claim_result = 176; ClaimResult task_claim_result = 182;
+message DailyClaimInner { int64 id = 1; int64 count = 2; }
+message PassDailyClaimParams { DailyClaimInner inner = 1; }
+message RestaurantActivityOperateRequest {
+  int64 activity_id = 1; int64 operate_type = 2;
+  TaskClaimReq task_claim = 182; TaskTierClaimReq task_tier_claim = 183;
+  GrowthFundClaimReq growth_fund_claim = 200;
+  PassDailyClaimParams pass_daily_claim = 202;
+}
+message ActivityOperateReply {
+  int64 activity_id = 1; int64 operate_type = 2; ActivityData data = 3;
+  repeated Item rewards = 104;
+  ClaimGrowthFundRsp growth_fund_claim = 176;
+  TaskClaimRsp task_claim = 182; TaskTierClaimRsp task_tier_claim = 183;
 }
