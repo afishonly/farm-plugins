@@ -286,11 +286,13 @@ function createTravelService(deps = {}) {
         };
     }
 
-    function cityDto(city, ownedCardIds, visitedCities) {
+    function cityDto(city, ownedCardIds, visitedCities, cardCounts = new Map()) {
         const cards = (city.card_list || []).map((cardId) => {
             const card = cardById.get(str(cardId));
             return {
                 id: str(cardId),
+                index: (catalog.cards || []).findIndex((c) => str(c.id) === str(cardId)),
+                count: cardCounts.get(str(cardId)) || (ownedCardIds.has(str(cardId)) ? 1 : 0),
                 name: card ? card.name : `未知明信片 ${cardId}`,
                 desc: card ? card.desc : '',
                 star: card ? num(card.star) : 0,
@@ -301,6 +303,7 @@ function createTravelService(deps = {}) {
         });
         return {
             id: str(city.city_id),
+            index: (catalog.cities || []).findIndex((c) => str(c.city_id) === str(city.city_id)),
             name: city.name || '',
             desc: city.desc || '',
             hidden: !!city.is_lock_hide,
@@ -321,6 +324,7 @@ function createTravelService(deps = {}) {
                     target,
                     itemId: str(r.item_id),
                     itemName: r.item_name || itemNames[str(r.item_id)] || '',
+                    rarity: num(r.rarity),
                     count: num(r.count),
                     reached: ownedCount >= target,
                     // 三态：claimed 已领（服务端 album.claimed）> claimable 达标可领 > locked 未达标。
@@ -328,10 +332,11 @@ function createTravelService(deps = {}) {
                     state: claimedTiers.has(index + 1) ? 'claimed' : ownedCount >= target ? 'claimable' : 'locked',
                 };
             }),
-            items: (catalog.collections || []).map((c) => {
+            items: (catalog.collections || []).map((c, index) => {
                 const real = collectionState ? collectionState.get(str(c.id)) : null;
                 return {
                     id: str(c.id),
+                    index,
                     name: c.name || '',
                     desc: c.desc || '',
                     effectDesc: c.effectDesc || '',
@@ -469,6 +474,9 @@ function createTravelService(deps = {}) {
                 // 车主行囊（2026-12-25 抓包 field10/11/12），透传备用。
                 ownerToy: row.owner_toy ? { id: str(row.owner_toy.id), count: num(row.owner_toy.count) } : null,
                 ownerDogId: str(row.owner_dog_id),
+                ownerDogName: (dogById.get(str(row.owner_dog_id)) || {}).name || '',
+                ownerFoodName: row.owner_food ? ((foodById.get(str(row.owner_food.id)) || {}).name || '') : '',
+                ownerToyName: row.owner_toy ? ((catalog.toys || []).find((t) => str(t.toy_id) === str(row.owner_toy.id)) || {}).name || '' : '',
                 ownerFood: row.owner_food ? { id: str(row.owner_food.id), count: num(row.owner_food.count) } : null,
                 // 实测回包没有时间字段（只有 duration_sec 整段时长）；若服务端
                 // 以后下发出发/过期时刻，透传给自动化按上车窗口紧迫度排序。
@@ -550,12 +558,13 @@ function createTravelService(deps = {}) {
                 ? String(nextLevel.unlock_skill_ids).split(';').filter(Boolean) : [])
                 .map((id) => ({ id, name: String((skillById.get(id) || {}).name || id), desc: String((skillById.get(id) || {}).desc || '') })),
             guardDogId,
-            dogs: (catalog.dogs || []).map((dog) => {
+            dogs: (catalog.dogs || []).map((dog, index) => {
                 const id = str(dog.dog_id);
                 const state = dogStateMap.get(id) ?? 0;
                 const restEnd = restEndMap.get(id) || 0;
                 return {
                     id,
+                    index,
                     name: String(dog.name || ''),
                     speed: num(dog.speed),
                     skills: String(dog.skill_ids || '').split(';').filter(Boolean),
@@ -577,11 +586,12 @@ function createTravelService(deps = {}) {
                     shop: dog.shop || null,
                 };
             }),
-            foods: (catalog.foods || []).map((food) => foodDto(food, data)),
-            toys: (catalog.toys || []).map((toy) => {
+            foods: (catalog.foods || []).map((food, index) => ({ ...foodDto(food, data), index })),
+            toys: (catalog.toys || []).map((toy, index) => {
                 const row = ((data && data.remaining) || []).find((item) => str(item && item.id) === str(toy.toy_id));
                 return {
                     id: str(toy.toy_id),
+                    index,
                     name: String(toy.name || ''),
                     type: String(toy.toy_type || ''),
                     desc: String(toy.desc || ''),
@@ -589,11 +599,11 @@ function createTravelService(deps = {}) {
                     count: row ? num(row.count) : 0,
                 };
             }),
-            cities: (catalog.cities || []).map((city) => cityDto(city, owned, visitedCities)),
+            cities: (catalog.cities || []).map((city) => cityDto(city, owned, visitedCities, bookOwned)),
             diaries,
             collection: collectionDto(data, owned, bookOwned, book.claimed, collectionState),
-            cards: (catalog.cards || []).map((c) => ({
-                id: str(c.id), name: c.name || '', rarity: num(c.rarity),
+            cards: (catalog.cards || []).map((c, index) => ({
+                id: str(c.id), index, name: c.name || '', rarity: num(c.rarity), cost: num(c.cost), canExchange: !!c.canExchange,
                 owned: owned.has(str(c.id)), count: bookOwned.get(str(c.id)) || 0,
             })),
             letters: ((data && data.letters) || []).map((letter) => {
