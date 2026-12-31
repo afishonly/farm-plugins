@@ -42,6 +42,7 @@ const {
     resolveDepartDogName,
     recordCarSpecies,
     carSpecies,
+    createBagItemsReader,
 } = require('../automation');
 
 const PROTO_DIR = path.join(__dirname, '..', 'proto');
@@ -358,6 +359,24 @@ describe('服务层状态归一化', () => {
         const state = await svc.getTravelActivity();
         assert.equal(state.invites.sent[0].pending, true);
         assert.equal(state.invites.sent[0].state, 1);
+    });
+
+    it('背包读取先 getBag 再解析（宿主 getBagItems 是解析函数，无参恒空）', async () => {
+        // 宿主 warehouse.getBagItems(reply) 形态：无参返回 []。
+        const parse = (reply) => (reply && reply.item_bag && reply.item_bag.items) || (reply && reply.items) || [];
+        const read = createBagItemsReader({
+            game: {
+                getBag: async () => ({ item_bag: { items: [{ id: 1010, count: 56 }] } }),
+                getBagItems: parse,
+            },
+        }, null);
+        assert.deepEqual(await read(), [{ id: 1010, count: 56 }]);
+        // items 直挂形态 + warehouse 兜底。
+        const read2 = createBagItemsReader({}, {
+            getBag: async () => ({ items: [{ id: 1010, count: 3 }] }),
+            getBagItems: parse,
+        });
+        assert.deepEqual(await read2(), [{ id: 1010, count: 3 }]);
     });
 
     it('没有狗在旅行时 trip.traveling 为 false', async () => {

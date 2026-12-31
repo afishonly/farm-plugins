@@ -1400,6 +1400,37 @@ function safeRequire(relativePath) {
     try { return require(relativePath); } catch { return null; }
 }
 
+// 背包物品读取：宿主 warehouse.getBagItems(reply) 是「从 BagReply 提取
+// items」的解析函数、不是取数函数，无参调用恒返回 []（明信片碎片 1010
+// 因此一直显示 0，食物库存/卡册并集同受影响）。必须先 getBag() 拿
+// 回包再解析；回包形态 item_bag.items / items 都认。没有 getBag 的
+// 宿主才回退无参 getBagItems（个别宿主实现可能直接返回数组）。
+function extractBagItems(bag, parse) {
+    if (Array.isArray(bag)) return bag;
+    if (typeof parse === 'function') {
+        const items = parse(bag);
+        if (Array.isArray(items) && items.length) return items;
+    }
+    if (bag && bag.item_bag && Array.isArray(bag.item_bag.items)) return bag.item_bag.items;
+    return (bag && Array.isArray(bag.items)) ? bag.items : [];
+}
+
+function createBagItemsReader(ctx, warehouse) {
+    return async () => {
+        const game = (ctx && ctx.game) || {};
+        const getBag = typeof game.getBag === 'function' ? () => game.getBag()
+            : (warehouse && typeof warehouse.getBag === 'function' ? () => warehouse.getBag() : null);
+        const parse = typeof game.getBagItems === 'function' ? game.getBagItems
+            : (warehouse && typeof warehouse.getBagItems === 'function' ? warehouse.getBagItems : null);
+        if (getBag) return extractBagItems(await getBag(), parse);
+        if (parse) {
+            const items = await parse();
+            return Array.isArray(items) ? items : extractBagItems(items, null);
+        }
+        return [];
+    };
+}
+
 function buildTravelService(ctx) {
     const network = safeRequire('../../src/utils/network');
     const utils = safeRequire('../../src/utils/utils');
@@ -1414,15 +1445,7 @@ function buildTravelService(ctx) {
         log: (tag, msg, meta) => { if (ctx && typeof ctx.log === 'function') ctx.log(tag, msg, meta); },
     });
 
-    const getBagItems = async () => {
-        if (ctx && ctx.game && typeof ctx.game.getBagItems === 'function') return ctx.game.getBagItems();
-        if (warehouse && typeof warehouse.getBagItems === 'function') return warehouse.getBagItems();
-        if (ctx && ctx.game && typeof ctx.game.getBag === 'function') {
-            const bag = await ctx.game.getBag();
-            return Array.isArray(bag) ? bag : (bag && bag.items) || [];
-        }
-        return [];
-    };
+    const getBagItems = createBagItemsReader(ctx, warehouse);
 
     const getGuardDogId = async () => {
         try {
@@ -1737,6 +1760,8 @@ function createTravelAutomation(ctx) {
 }
 
 module.exports = {
+    createBagItemsReader,
+    extractBagItems,
     createTravelAutomation,
     buildSeamlessStore,
     resolveAccountId,
