@@ -315,17 +315,31 @@ function mount(el) {
     return html;
   }
 
+  function diaryRewardTile(r) {
+    const icons = { card: ASSETS.cards, collect: ASSETS.collect, food: ASSETS.foods, toy: ASSETS.toys };
+    let icon = '';
+    if (String(r.id) === '1002') icon = COUPON_ICON;
+    else if (String(r.id) === '610312') icon = ASSETS.rewardDisplay;
+    else if (icons[r.iconKind]) icon = icons[r.iconKind][r.iconIndex] || '';
+    const glyph = String(r.id) === '1103' ? '🐾' : String(r.id) === '1005' ? '🫘' : String(r.id) === '1001' ? '🪙' : '';
+    const count = Number(r.count) >= 10000 ? `${Math.round(Number(r.count) / 1000) / 10}万` : r.count;
+    return `<div class="pt-diary-reward" title="${esc(r.name || r.id)}">${icon ? img(icon, 'pt-diary-reward-img') : `<span class="pt-diary-reward-glyph">${glyph || esc(String(r.name || '?').slice(0, 1))}</span>`}<span class="pt-diary-reward-count">${esc(count)}</span></div>`;
+  }
+
   function renderDiariesTab() {
     const diaries = state.diaries || [];
     if (!diaries.length) return '<div class="pt-empty">还没有游历日记（出游归家后这里会记一笔）。</div>';
-    let html = '<div class="pt-list">';
+    let html = '<div class="pt-diary-book"><div class="pt-diary-book-title">🐾 游历日记 🐾</div><div class="pt-list">';
     for (const diary of diaries) {
-      html += `<div class="pt-diary"><div class="pt-diary-head"><b>${esc(diary.city || '')}</b><span class="pt-muted">${esc(diary.dateText || fmtTime(diary.createdAt))} · ${esc(diary.weather || '')} · ${esc(diary.dogName || '')}${diary.companionName ? ` · 同游 ${esc(diary.companionName)}` : ''}</span><span class="pt-pill">${Number(diary.state) === 1 ? '已查看' : '未查看'}</span></div>`;
+      const companion = diary.isCompanion || diary.companionName;
+      const dogIconUrl = ASSETS.dogs[diary.dogIndex] || dogIconById(diary.dogId);
+      html += `<div class="pt-diary"><div class="pt-diary-head"><span class="pt-diary-mark${companion ? ' companion' : ''}">${companion ? '<em>同游</em>' : ''}</span><div class="pt-item-main"><div class="pt-diary-meta">${esc(diary.dateText || fmtTime(diary.createdAt))}${diary.city ? `　${esc(diary.city)}` : ''}${diary.weather ? `　${esc(diary.weather)}` : ''}</div></div>${Number(diary.state) === 1 ? '<span class="pt-diary-stamp">已查看</span>' : '<span class="pt-pill busy">未查看</span>'}</div>`;
       html += `<div class="pt-diary-body">${renderDiaryContent(diary.content)}</div>`;
-      if ((diary.rewards || []).length) html += `<div class="pt-muted">奖励：${diary.rewards.map((r) => `${esc(r.name || r.id)}×${r.count}`).join('、')}</div>`;
+      if (diary.dogName) html += `<div class="pt-diary-sign"><span>${esc(diary.dogName)}</span>${dogIconUrl ? img(dogIconUrl, 'pt-diary-sign-avatar') : ''}</div>`;
+      if ((diary.rewards || []).length) html += `<div class="pt-diary-rewards"><div class="pt-diary-rewards-title">游历获得</div><div class="pt-diary-reward-row">${diary.rewards.map(diaryRewardTile).join('')}</div></div>`;
       html += '</div>';
     }
-    return html + '</div>';
+    return html + '</div></div>';
   }
 
   function rewardIcon(r) {

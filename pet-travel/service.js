@@ -148,6 +148,13 @@ function createTravelService(deps = {}) {
                 || (dogById.get(id) || {}).name
                 || (cityById.get(id) || {}).name
                 || (id ? `未知物品 ${id}` : ''),
+            // 奖励格官方图标：明信片/藏品/食物/玩具按目录序号取图。
+            iconKind: cardById.has(id) ? 'card' : collectionById.has(id) ? 'collect'
+                : foodById.has(id) ? 'food' : (catalog.toys || []).some((t) => str(t.toy_id) === id) ? 'toy' : '',
+            iconIndex: cardById.has(id) ? (catalog.cards || []).findIndex((c) => str(c.id) === id)
+                : collectionById.has(id) ? (catalog.collections || []).findIndex((c) => str(c.id) === id)
+                : foodById.has(id) ? (catalog.foods || []).findIndex((f) => str(f.food_id) === id)
+                : (catalog.toys || []).findIndex((t) => str(t.toy_id) === id),
         };
     }
 
@@ -421,6 +428,10 @@ function createTravelService(deps = {}) {
                 dateText: String(row.date_text || ''),
                 weather: String(row.weather || ''),
                 companionName: String(row.companion_name || ''),
+                // 同游标记：官方紫书+「同游」签，单人黄书无签。昵称或 uid 任一有即同游。
+                isCompanion: !!(String(row.companion_name || '') || (row.companion_uid && row.companion_uid.length)),
+                dogIndex: (catalog.dogs || []).findIndex((d) => str(d.dog_id) === str(row.dog_id)
+                    || d.name === String(row.dog_name || '')),
             }));
             rows.sort((a, b) => b.createdAt - a.createdAt);
             return rows;

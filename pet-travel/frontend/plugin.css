@@ -107,3 +107,22 @@
 .pt-chip.active { border-color: #c7502b; color: #c7502b; background: #fdf0e6; font-weight: 700; }
 .pt-more { width: 100%; display: flex; justify-content: space-between; padding: 11px 14px; margin-top: 14px; border: 1px dashed #d8c9a3; border-radius: 10px; background: #fbf4df; color: #7a6a4d; cursor: pointer; }
 .pt-invite-code { margin-top: 10px; }
+/* 游历日记（官方笔记本：同游紫书+签 / 单人黄书，署名右下，奖励格） */
+.pt-diary-book { background: #fff8ea; border: 3px solid #e8c87a; border-radius: 16px; padding: 14px 16px; }
+.pt-diary-book-title { text-align: center; font-size: 20px; font-weight: 700; color: #6b4a2f; letter-spacing: 4px; margin-bottom: 12px; font-family: "STKaiti", "KaiTi", serif; }
+.pt-diary-meta { color: #9a7d5a; font-size: 13px; }
+.pt-diary-body { color: #7a4a2b; font-size: 15px; line-height: 1.9; padding: 4px 2px; }
+.pt-diary-mark { position: relative; width: 34px; height: 42px; flex-shrink: 0; border-radius: 4px 8px 8px 4px; background: linear-gradient(135deg, #f6d365, #e8a93d); box-shadow: inset 4px 0 0 rgba(146,90,20,.45); }
+.pt-diary-mark::after { content: '🐾'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; opacity: .55; }
+.pt-diary-mark.companion { background: linear-gradient(135deg, #9b8cf2, #6c5ce7); box-shadow: inset 4px 0 0 rgba(60,40,140,.5); }
+.pt-diary-mark em { position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%); font-style: normal; font-size: 10px; background: #f2c14e; color: #6b4a1f; border-radius: 7px; padding: 0 6px; white-space: nowrap; z-index: 1; }
+.pt-diary-stamp { flex-shrink: 0; width: 52px; height: 52px; border: 2px solid rgba(154,125,90,.45); border-radius: 50%; color: rgba(154,125,90,.65); font-size: 11px; display: flex; align-items: center; justify-content: center; transform: rotate(-12deg); }
+.pt-diary-sign { display: flex; align-items: center; justify-content: flex-end; gap: 7px; color: #7a4a2b; font-size: 15px; margin-top: 2px; }
+.pt-diary-sign-avatar { width: 38px; height: 38px; object-fit: contain; }
+.pt-diary-rewards { border-top: 1px dashed #e0cfa8; margin-top: 10px; padding-top: 8px; }
+.pt-diary-rewards-title { color: #9a7d5a; font-size: 13px; margin-bottom: 7px; }
+.pt-diary-reward-row { display: flex; flex-wrap: wrap; gap: 9px; }
+.pt-diary-reward { position: relative; width: 62px; height: 62px; border-radius: 12px; background: #fdf3d0; border: 1px solid #e9dec4; display: flex; align-items: center; justify-content: center; }
+.pt-diary-reward-img { width: 48px; height: 48px; object-fit: contain; }
+.pt-diary-reward-glyph { font-size: 30px; }
+.pt-diary-reward-count { position: absolute; right: 5px; bottom: 2px; font-size: 13px; font-weight: 700; color: #6b4a2f; text-shadow: 0 1px 0 #fff8ea; }
