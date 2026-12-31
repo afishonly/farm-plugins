@@ -78,9 +78,8 @@
 .pt-reward-line { position: absolute; left: 0; right: 0; top: 24px; height: 7px; border-radius: 4px; background: #ddd2b8; overflow: hidden; }
 .pt-reward-line i { display: block; height: 100%; background: #8bc34a; }
 .pt-reward { position: absolute; top: 0; transform: translateX(-50%); text-align: center; width: 64px; }
-.pt-reward-box { position: relative; width: 48px; height: 48px; margin: 0 auto; border-radius: 10px; background: #b388e8; display: flex; align-items: center; justify-content: center; }
-.pt-reward-box.rarity3 { background: #a678e0; }
-.pt-reward.claimed .pt-reward-box { background: #6b5b95; }
+.pt-reward-box { position: relative; width: 48px; height: 48px; margin: 0 auto; border-radius: 10px; background-color: #b388e8; background-size: cover; background-position: center; display: flex; align-items: center; justify-content: center; }
+.pt-reward.claimed .pt-reward-box { filter: brightness(.62) saturate(.85); }
 .pt-reward-box img { width: 34px; height: 34px; object-fit: contain; }
 .pt-reward-box span { position: absolute; right: 3px; bottom: 1px; font-size: 11px; color: #fff; font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,.4); }
 .pt-reward-box em { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 26px; color: #b6f09c; font-weight: 900; }
